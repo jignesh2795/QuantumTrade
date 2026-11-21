@@ -1,0 +1,53 @@
+# Ruff configuration for QuantumTrade
+
+# Target Python 3.11
+target-version = "py311"
+
+# Line length limit
+line-length = 100
+
+# Enable rule sets
+[lint]
+select = [
+    "F",    # Pyflakes
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "I",    # isort (import sorting)
+    "N",    # pep8-naming
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "SIM",  # flake8-simplify
+    "RET",  # flake8-return
+    "ARG",  # flake8-unused-arguments
+]
+
+# Disable specific rules that are too strict
+ignore = [
+    "E501",   # Line too long (handled by formatter)
+    "B008",   # Do not perform function call in argument defaults (needed for Pydantic)
+    "RET504", # Unnecessary variable assignment before return
+]
+
+# Exclude directories
+exclude = [
+    ".venv",
+    "__pycache__",
+    "data",
+    "logs",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "*.egg-info",
+]
+
+# Import sorting configuration (isort-compatible)
+[lint.isort]
+known-first-party = ["core", "modules", "adapters", "ai", "api", "infra"]
+section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
+
+# Format configuration (Black-compatible)
+[format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "auto"

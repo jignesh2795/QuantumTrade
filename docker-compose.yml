@@ -1,0 +1,85 @@
+version: '3.8'
+
+services:
+  # ============================================================================
+  # PostgreSQL 15 - Primary data store (ENABLED)
+  # ============================================================================
+  postgres:
+    image: postgres:15-alpine
+    container_name: quantumtrade_postgres
+    restart: unless-stopped
+    
+    ports:
+      - "5432:5432"
+    
+    environment:
+      POSTGRES_USER: quantumtrade
+      POSTGRES_PASSWORD: quantumtrade_dev_pass
+      POSTGRES_DB: quantumtrade
+    
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quantumtrade"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    
+    networks:
+      - quantumtrade_network
+
+  # ============================================================================
+  # Redis 7 - DISABLED (per Master Architecture v3.0 Section 1.3)
+  # ============================================================================
+  # Redis is OPTIONAL and DISABLED by default.
+  # 
+  # Rationale:
+  # - Phase A does not use Redis
+  # - Runtime authority is in-memory state (Python dicts)
+  # - Redis reserved for future scalability (Week 40+ decision point)
+  # - No core logic depends on Redis availability
+  #
+  # To enable in future (if needed):
+  # 1. Uncomment the entire redis service block below
+  # 2. Update .env with REDIS_URL
+  # 3. Verify application code is ready for Redis integration
+  #
+  # redis:
+  #   image: redis:7-alpine
+  #   container_name: quantumtrade_redis
+  #   restart: unless-stopped
+  #   
+  #   ports:
+  #     - "6379:6379"
+  #   
+  #   command: redis-server --appendonly no --save ""
+  #   
+  #   volumes:
+  #     - redis_data:/data
+  #   
+  #   healthcheck:
+  #     test: ["CMD", "redis-cli", "ping"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+  #   
+  #   networks:
+  #     - quantumtrade_network
+
+# ============================================================================
+# Named Volumes
+# ============================================================================
+volumes:
+  postgres_data:
+    driver: local
+  
+  # redis_data:
+  #   driver: local
+
+# ============================================================================
+# Network
+# ============================================================================
+networks:
+  quantumtrade_network:
+    driver: bridge

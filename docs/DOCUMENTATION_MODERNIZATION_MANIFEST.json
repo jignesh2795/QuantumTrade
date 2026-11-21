@@ -1,0 +1,34 @@
+{
+  "package": "QuantumTrade v1.6 Updated Documentation Archive",
+  "source_archive": "quantumtrade.zip",
+  "source_archive_size_bytes": 3385835,
+  "source_git_branch": "v1.6",
+  "source_git_head": "8fae47794f6770f9d45497759733dfd95fc326aa",
+  "generated_date": "2026-11-21",
+  "documentation_overlay_source": "QuantumTrade_v1.6_Documentation_Modernization.zip",
+  "documentation_files_applied": [
+    "CLAUDE.md",
+    "README.md",
+    "docs/01-foundation/PRODUCT_SCOPE.md",
+    "docs/02-architecture/SYSTEM_OVERVIEW.md",
+    "docs/03-safety/EXECUTION_SAFETY.md",
+    "docs/04-trading/RESEARCH_AND_BACKTESTING.md",
+    "docs/05-ai-ml/AI_ML_POLICY.md",
+    "docs/06-quality/ARCHIVE_AND_TEST_NOTES.md",
+    "docs/06-quality/IMPLEMENTATION_STATUS.md",
+    "docs/06-quality/VALIDATION_POLICY.md",
+    "docs/08-roadmap/ROADMAP.md",
+    "docs/DOCUMENTATION_CHANGE_REGISTER.md",
+    "docs/README.md",
+    "docs/SOURCE_PROVENANCE.md",
+    "history/README.md"
+  ],
+  "original_root_docs_preserved": [
+    "history/original-v1.6-root-docs/README.md",
+    "history/original-v1.6-root-docs/CLAUDE.md"
+  ],
+  "application_source_changed": false,
+  "git_metadata_changed": false,
+  "tests_run": false,
+  "note": "Separate generated archive. Original quantumtrade.zip and quantumtrade.rar in the Library are unchanged. Existing legacy documentation remains in place; docs/README.md establishes canonical precedence."
+}

@@ -1,0 +1,224 @@
+"""
+test_trading_service.py — Unit tests for TradingEngineService and TrailingStopManager.
+"""
+
+from decimal import Decimal
+from datetime import datetime, timezone
+
+from core.contracts.market_snapshot import MarketSnapshot
+from core.contracts.strategy_result import StrategyResult
+from core.contracts.trade_intent import TradeIntent
+from core.position.position import Position
+from core.strategy.strategy import Strategy
+from core.risk.trailing_stop import TrailingStopManager
+from adapters.broker_facade import PaperBrokerAdapter
+from application.trading_service import TradingEngineService
+
+
+class MockStrategy(Strategy):
+    """Mock strategy generating controllable signals."""
+
+    def __init__(self, strategy_id: str = "mock_strategy", intent: TradeIntent | None = None):
+        self.strategy_id = strategy_id
+        self.intent = intent
+
+    def evaluate(self, snapshot: MarketSnapshot, positions=None) -> StrategyResult:
+        if self.intent:
+            return StrategyResult(intents=[self.intent])
+        return StrategyResult(intents=[])
+
+    def seed_prices(self, prices: list) -> None:
+        pass
+
+
+class TestTrailingStopManager:
+    """Test TrailingStopManager functionality."""
+
+    def test_trailing_stop_disabled_by_default(self):
+        mgr = TrailingStopManager(trailing_stop_pct=None)
+        assert not mgr.is_enabled
+
+    def test_peak_update_on_buy(self):
+        mgr = TrailingStopManager(trailing_stop_pct=5.0)
+        assert mgr.is_enabled
+        mgr.update_peak_on_buy("BTCUSDT", Decimal("100.0"))
+        assert mgr.get_peak("BTCUSDT") == Decimal("100.0")
+
+    def test_peak_update_on_higher_price(self):
+        mgr = TrailingStopManager(trailing_stop_pct=5.0)
+        mgr.update_peak_on_buy("BTCUSDT", Decimal("100.0"))
+        
+        pos = Position(symbol="BTCUSDT", quantity=Decimal("1.0"), avg_price=Decimal("100.0"))
+        snap1 = MarketSnapshot(
+            symbol="BTCUSDT",
+            timestamp=datetime.now(timezone.utc),
+            last_trade_price=Decimal("110.0"),
+            bid_price=Decimal("109.9"),
+            ask_price=Decimal("110.1"),
+        )
+        intent = mgr.check_trailing_stop(snap1, pos)
+        assert intent is None
+        assert mgr.get_peak("BTCUSDT") == Decimal("110.0")
+
+    def test_trailing_stop_triggers_on_drawdown(self):
+        mgr = TrailingStopManager(trailing_stop_pct=5.0)
+        mgr.update_peak_on_buy("BTCUSDT", Decimal("100.0"))
+
+        pos = Position(symbol="BTCUSDT", quantity=Decimal("1.0"), avg_price=Decimal("100.0"))
+        # Price drops 6% to 94.0
+        snap = MarketSnapshot(
+            symbol="BTCUSDT",
+            timestamp=datetime.now(timezone.utc),
+            last_trade_price=Decimal("94.0"),
+            bid_price=Decimal("93.9"),
+            ask_price=Decimal("94.1"),
+        )
+        intent = mgr.check_trailing_stop(snap, pos, strategy_id="rsi")
+        assert intent is not None
+        assert intent.side == "SELL"
+        assert intent.quantity == Decimal("1.0")
+        assert intent.strategy_id == "rsi_TRAIL"
+
+
+class TestTradingEngineService:
+    """Test TradingEngineService application boundary."""
+
+    def test_service_initialization(self):
+        service = TradingEngineService(
+            symbol="BTCUSDT",
+            initial_balance=Decimal("100.0"),
+            mode="paper",
+            db_path=":memory:",
+        )
+        assert service.symbol == "BTCUSDT"
+        assert service.get_wallet().balance == Decimal("100.0")
+        assert not service.is_running
+
+    def test_service_start_stop(self):
+        service = TradingEngineService(
+            symbol="BTCUSDT",
+            initial_balance=Decimal("100.0"),
+            mode="paper",
+            db_path=":memory:",
+        )
+        service.start()
+        assert service.is_running
+        service.stop()
+        assert not service.is_running
+
+    def test_process_snapshot_no_intent(self):
+        service = TradingEngineService(
+            symbol="BTCUSDT",
+            initial_balance=Decimal("100.0"),
+            mode="paper",
+            db_path=":memory:",
+        )
+        service.attach_strategy(MockStrategy())
+        service.start()
+
+        snap = MarketSnapshot(
+            symbol="BTCUSDT",
+            timestamp=datetime.now(timezone.utc),
+            last_trade_price=Decimal("50000.0"),
+            bid_price=Decimal("49999.0"),
+            ask_price=Decimal("50001.0"),
+        )
+        res = service.process_snapshot(snap)
+        assert res["symbol"] == "BTCUSDT"
+        assert res["intents_generated"] == 0
+        assert res["orders_processed"] == 0
+        assert res["fills"] == 0
+
+    def test_get_status_returns_valid_dict(self):
+        service = TradingEngineService(
+            symbol="BTCUSDT",
+            initial_balance=Decimal("50.0"),
+            mode="paper",
+            db_path=":memory:",
+        )
+        status = service.get_status()
+        assert status["symbol"] == "BTCUSDT"
+        assert status["balance"] == 50.0
+        assert status["mode"] == "paper"
+
+    def test_process_snapshot_with_buy_intent(self):
+        """Intent → order → fill end-to-end (v1.5.1 broker facade + kwarg fixes)."""
+        service = TradingEngineService(
+            symbol="BTCUSDT",
+            initial_balance=Decimal("100.0"),
+            mode="paper",
+            db_path=":memory:",
+        )
+        intent = TradeIntent(
+            symbol="BTCUSDT",
+            side="BUY",
+            order_type="MARKET",
+            quantity=Decimal("0.001"),
+            strategy_id="mock",
+        )
+        service.attach_strategy(MockStrategy(intent=intent))
+        service.start()
+
+        snap = MarketSnapshot(
+            symbol="BTCUSDT",
+            timestamp=datetime.now(timezone.utc),
+            last_trade_price=Decimal("50000.0"),
+            bid_price=Decimal("49999.0"),
+            ask_price=Decimal("50001.0"),
+        )
+        res = service.process_snapshot(snap)
+        assert res["intents_generated"] == 1
+        assert res["orders_processed"] == 1
+        assert res["fills"] == 1
+        assert service.trade_count == 1
+        # 100 − 50 cost − 0.05 fee (0.1%)
+        assert service.get_wallet().balance == Decimal("49.95")
+        assert service.get_wallet().reserved == Decimal("0")
+
+        pos = service.position_manager.all_positions().get("BTCUSDT")
+        assert pos is not None
+        assert pos.quantity == Decimal("0.001")
+
+    def test_process_snapshot_with_sell_intent_credits_proceeds(self):
+        """SELL intent credits proceeds and closes the position."""
+        service = TradingEngineService(
+            symbol="BTCUSDT",
+            initial_balance=Decimal("100.0"),
+            mode="paper",
+            db_path=":memory:",
+        )
+        buy_intent = TradeIntent(
+            symbol="BTCUSDT",
+            side="BUY",
+            order_type="MARKET",
+            quantity=Decimal("0.001"),
+            strategy_id="mock",
+        )
+        service.attach_strategy(MockStrategy(intent=buy_intent))
+        service.start()
+
+        snap = MarketSnapshot(
+            symbol="BTCUSDT",
+            timestamp=datetime.now(timezone.utc),
+            last_trade_price=Decimal("50000.0"),
+            bid_price=Decimal("49999.0"),
+            ask_price=Decimal("50001.0"),
+        )
+        service.process_snapshot(snap)
+
+        sell_intent = TradeIntent(
+            symbol="BTCUSDT",
+            side="SELL",
+            order_type="MARKET",
+            quantity=Decimal("0.001"),
+            strategy_id="mock",
+        )
+        service.attach_strategy(MockStrategy(intent=sell_intent))
+        res = service.process_snapshot(snap)
+        assert res["fills"] == 1
+        assert res["orders_processed"] == 1
+        # 100 − 50 − 0.05 (buy) + 50 − 0.05 (sell fee)
+        assert service.get_wallet().balance == Decimal("99.90")
+        closed = service.position_manager.all_positions().get("BTCUSDT")
+        assert closed is not None
+        assert closed.quantity == Decimal("0")
