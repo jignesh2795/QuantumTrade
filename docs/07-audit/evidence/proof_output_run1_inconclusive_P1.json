@@ -1,0 +1,68 @@
+{
+  "P1_session_halted_reason": "daily_loss",
+  "P1_session_is_running": false,
+  "P1_service_is_running": true,
+  "P1_safety_check_daily_loss_still_true": true,
+  "P1_rest_buy_after_halt_http_status": 422,
+  "P1_rest_buy_after_halt_body": {
+    "ok": false,
+    "error": {
+      "code": "ERR_ORDER_REJECTED",
+      "message": "Order was rejected by the risk engine",
+      "details": {
+        "reason": "Position size limit exceeded. Position value: 48.0000, Max allowed: 24.9750 (50% of balance)"
+      }
+    }
+  },
+  "P1_session_stop_after_halt_http_status": 409,
+  "P1_service_is_running_after_stop_attempt": true,
+  "P1_second_buy_http_status": 422,
+  "P2_submit_intent_return": [
+    true,
+    "None",
+    null
+  ],
+  "P2_trade_count_after": 0,
+  "P2_wallet_reserved_after": "0",
+  "P2_rest_handler_result": [
+    201,
+    {
+      "status": "SUBMITTED",
+      "exchange_order_id": null,
+      "symbol": "BTCUSDT",
+      "side": "BUY",
+      "order_type": "MARKET",
+      "quantity": "0.006",
+      "price": null
+    }
+  ],
+  "P3_two_identical_posts": [
+    [
+      201,
+      "0739f56c-1916-44eb-b94c-2d1eced7693c"
+    ],
+    [
+      201,
+      "3ceb51ec-8bbc-46d6-80df-8d4454ab4655"
+    ]
+  ],
+  "P4_other_symbol_http_status": 500,
+  "P4_other_symbol_body": {
+    "ok": false,
+    "error": {
+      "code": "ERR_INTERNAL",
+      "message": "Internal server error"
+    }
+  },
+  "P4_positions": {},
+  "P5_naked_sell_http_status": 500,
+  "P5_naked_sell_body": {
+    "ok": false,
+    "error": {
+      "code": "ERR_INTERNAL",
+      "message": "Internal server error"
+    }
+  },
+  "P5_wallet_balance": "1010.000",
+  "P5_positions": {}
+}

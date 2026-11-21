@@ -1,0 +1,62 @@
+{
+  "P1b_halted_reason": "daily_loss",
+  "P1b_session_is_running": false,
+  "P1b_service_is_running": true,
+  "P1b_open_position_qty_at_halt": {
+    "BTCUSDT": "0.25"
+  },
+  "P1b_rest_BUY_after_halt": [
+    201,
+    {
+      "ok": true,
+      "data": {
+        "status": "FILLED",
+        "exchange_order_id": "59e900ae-a764-489d-8e86-1e783dc007f7",
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "MARKET",
+        "quantity": "0.01",
+        "price": null
+      }
+    }
+  ],
+  "P1b_trade_count": 2,
+  "P1b_position_after": {
+    "BTCUSDT": "0.26"
+  },
+  "P1b_session_stop_http": 409,
+  "P1b_service_is_running_after_stop_attempt": true,
+  "P1b_tick_after_halt_returns": "None (blocked again by daily-loss check)",
+  "P4_exception": "ValueError: Order symbol must match snapshot symbol. Order: ETHUSDT, Snapshot: BTCUSDT",
+  "P4_tb_tail": [
+    "                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+    "  File \"/home/claude/audit/testrun/core/execution/execution_engine.py\", line 136, in execute",
+    "    self._validate_preconditions(order, snapshot)",
+    "  File \"/home/claude/audit/testrun/core/execution/execution_engine.py\", line 171, in _validate_preconditions",
+    "    raise ValueError(",
+    "ValueError: Order symbol must match snapshot symbol. Order: ETHUSDT, Snapshot: BTCUSDT"
+  ],
+  "P4_wallet_after": [
+    "1000",
+    "1000",
+    "0"
+  ],
+  "P5_exception": "ValueError: Cannot sell BTCUSDT - no open position exists. This is a system bug.",
+  "P5_tb_tail": [
+    "    handler(event)",
+    "  File \"/home/claude/audit/testrun/core/position/position_manager.py\", line 146, in _handle_order_filled",
+    "    self._handle_sell_fill(order.symbol, fill_quantity, fill_price, order.order_id)",
+    "  File \"/home/claude/audit/testrun/core/position/position_manager.py\", line 200, in _handle_sell_fill",
+    "    raise ValueError(",
+    "ValueError: Cannot sell BTCUSDT - no open position exists. This is a system bug."
+  ],
+  "P5_wallet_before": [
+    "1000",
+    "1000"
+  ],
+  "P5_wallet_after": [
+    "1010.000",
+    "1010.000"
+  ],
+  "P5_positions_after": {}
+}

@@ -2,11 +2,30 @@
 
 **Document type:** observed baseline plus proposed target boundaries.
 
-## Observed v1.6 inventory
+## Observed v1.6 architecture (source-verified)
 
-The recovered v1.6 source was previously inventoried as containing strategy implementations, indicators, backtesting/optimization utilities, Binance Spot integration, and REST/WebSocket/session controls. The inventory reported 17 strategy implementation modules. This document does not assert that all modules are equally mature or production-safe.
+```
+CLI (qt.py, paper_trade.py, live_trade.py)   REST (api/rest)   WebSocket (api/websocket, broadcast-only)
+        \                                       |                 ^ EventBusBridge
+         +----------------> BotSession <--------+                 |
+                     (application/bot_session.py: tick, halt, warm-up)
+                                   |
+                    TradingEngineService (application/trading_service.py)
+                       submit_intent -> OrderManager -> RiskEngine -> BrokerAdapter
+                                   |                     |
+                    EventBus -> Wallet/Position managers, StateStore (SQLite)
+                                   BrokerAdapter: PaperBrokerAdapter (ExecutionEngine)
+                                                  LiveBrokerAdapter -> BinanceAdapter (REST, spot)
+```
 
-The archived application is Python/CLI-oriented. Historical documents describing a complete React dashboard, broad broker matrix, integrated multi-agent AI, and production cloud stack are not supported by the v1.6 source inventory.
+- Strategies: 17 modules, one `Strategy.evaluate` contract; regime switching (`regime_switcher.py`) and ATR sizing (`position_sizer.py`) are rule-based.
+- Safety: `LiveSafetyMonitor` (breaker, price move, spread, hourly rate, daily loss) is applied only in `BotSession.tick`; `submit_intent` applies RiskEngine only (SAF-09).
+- Market data: REST polling of Binance `bookTicker`/`24hr` per poll interval. **No exchange WebSocket client exists**; the app WebSocket only forwards internal events to clients.
+- Persistence: SQLite only. PostgreSQL appears only as a Docker Compose service; Redis is commented out; no Kubernetes/Supabase/Dockerfile/deploy scripts.
+- AI/ML: none (`ai/` is four empty files).
+- UI: Python CLI; no React dashboard.
+
+Historical documents describing a React dashboard, broad broker matrix, integrated multi-agent AI and a production cloud stack are not supported by the source.
 
 ## Target logical boundaries
 
@@ -26,10 +45,10 @@ These are target boundaries. Do not assume they already exist as cleanly separat
 - One authoritative order-submission boundary.
 - No strategy or AI component can bypass risk authorization.
 - Paper and live modes must be explicit and distinguishable.
-- Monetary calculations use Decimal where required by v1.6.
+- Monetary calculations use Decimal where required by v1.6 (observed in core/application; CLI/status display code uses `float()` for output).
 - Exchange-specific constraints are validated before submission.
 - Unknown order outcomes require reconciliation.
-- A restart does not silently restore live-trading authorization.
+- A restart does not silently restore live-trading authorization. (Observed: the live arm is in-memory per process, so restart is fail-closed; within a process a halted session can be restarted without re-arming, SAF-04.)
 - Backtests must be reproducible from versioned inputs and configuration.
 
 ## Adapter evolution

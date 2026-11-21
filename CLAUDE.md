@@ -18,26 +18,27 @@ When sources disagree, use this order:
 
 Never claim a feature exists because a plan, README, archive index, or roadmap says it is complete. Verify the implementation.
 
-## v1.6 engineering constraints
+## v1.6 engineering constraints (reconciled with source, 2026-11-21)
 
-The previously inspected v1.6 repository instructions specify:
+Verified against the checkout; the original instruction file is preserved in `history/original-v1.6-root-docs/CLAUDE.md`.
 
-- Python 3.12.
-- Standard-library-only dependencies.
-- `Decimal` for monetary calculations.
+- Python: `pyproject.toml` requires >=3.11 (ruff/mypy target 3.11); repo instructions say 3.12; the audit suite ran on 3.12.3.
+- Dependencies: engine/API are standard-library-only. **The CLI needs `click`, which is not declared** (66 CLI tests depend on it). `pydantic` is declared but unused. Add no new dependencies without an explicit decision.
+- `Decimal` for monetary calculations (display code in `status.py`/CLI uses `float()` for output only).
 - Preserve `core/**` unless project instructions are explicitly changed.
-- Use the repository's custom `run_tests.py`.
-- One shared `BotSession` owns the trading execution loop.
-- Binance minimum order notional documented as $5.50.
-- Never start `live_trade.py` automatically; human confirmation is required.
+- Tests: use `python run_tests.py` (custom runner; a root `pytest.py` shim stands in for pytest). Test pattern: plain `class TestX:` with `def test_*`, no `unittest.TestCase`, no `setup_method`. Last recorded run: 1204 passed, 1 failed (CLI `average_price` bug), 1205 total.
+- One shared `BotSession` owns the strategy loop (`paper_trade.py`, `live_trade.py`, API session routes).
+- Binance minimum order notional is $5.50 (`application/trading_service.py`).
+- Never start `live_trade.py` automatically; human confirmation is required. API "live" mode currently targets Binance testnet only.
+- Entry points: `bin/qt_server.py` (REST + WebSocket), `paper_trade.py`, `live_trade.py`, `qt.py` (CLI), `status.py`, `compare_strategies.py`, `run_tests.py`.
 
-Re-check the actual checkout before relying on these constraints. Do not silently overwrite differing instructions from an archive overlay.
+Re-check the actual checkout before relying on these constraints.
 
 ## Safety rules
 
 - Trading remains disabled by default.
 - No live order submission, broker/exchange calls, or production deployment unless separately and explicitly authorized.
-- Treat the known REST order-submission versus BotSession halt inconsistency as a critical blocker.
+- SAF-01 is a confirmed, reproduced critical blocker: after a BotSession halt, REST order submission is still accepted. Findings SAF-01…SAF-12 are in `docs/07-audit/QUANTUMTRADE_V1_6_SAFETY_AUDIT.md`; keep them OPEN until independently shown fixed.
 - All order-entry paths must eventually enforce one consistent authorization and risk boundary.
 - Unknown exchange outcomes must remain unknown until reconciled; never infer success or failure.
 - Do not weaken risk controls to make tests pass.

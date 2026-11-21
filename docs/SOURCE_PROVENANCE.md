@@ -1,23 +1,20 @@
 # Source Provenance and Archive Reconciliation
 
-## v1.6 identity
+## v1.6 identity (verified 2026-11-21)
 
-The primary implementation archive was previously identified as:
+- Branch `v1.6`, HEAD `8fae47794f6770f9d45497759733dfd95fc326aa`, subject `v1.6 step 10: release audit, version 1.6.0 bump, doc sweep, CLI fixes + 3 tests`.
+- Branches `main`, `v1.6`; tag `v1.5.1`; 12 commits; no remote; no stash; no root `LICENSE`.
+- Underlying documentation-overlay source archive: `QuantumTrade_v1.6_Updated.zip`, 3,384,788 bytes, SHA-256 `2627fd3458ba1862267565ec50f24819830842df4685e94ba57fde37ee016661`.
+- Audit package received for review: `QuantumTrade_v1_6_Audited.zip`, 3,453,002 bytes, SHA-256 `065fa47818a521d21124dd8fb971a8e4b7957d6afb2394ef8d3dc358ec0e1578`; ZIP integrity passed (1,454 entries).
 
-- Branch: `v1.6`
-- HEAD: `8fae47794f6770f9d45497759733dfd95fc326aa`
-- Commit subject: `v1.6 step 10: release audit, version 1.6.0 bump, doc sweep, CLI fixes + 3 tests`
+## Working-tree overlay
 
-The ZIP and RAR are snapshots of the same embedded Git commit, not separate releases. Their working-tree overlays differ and must not be silently combined.
-
-A prior comparison reported that the ZIP and RAR share the same nine modified tracked paths relative to HEAD, while `.github/copilot-instructions.md` differs between the two snapshots. The ZIP also had an ignored/untracked paper log absent from the RAR. Preserve each archive independently.
+Ten tracked files are modified and one is deleted relative to HEAD in the reviewed audit package. Eight modified files are CRLF-only line-ending changes (no logic change); the other two modified tracked files are the modernized `README.md` and `CLAUDE.md`; `.github/copilot-instructions.md` is deleted. The original `README.md` backup is byte-identical to HEAD; the original `CLAUDE.md` backup equals HEAD modulo CRLF. The earlier count of nine modified tracked paths (eight CRLF-only plus `CLAUDE.md`) describes the original `quantumtrade.zip` source archive before the README modernization; it must not be applied to this later documentation-overlay package. The RAR is not included in this archive, so a ZIP/RAR comparison was not part of this package audit and remains **UNKNOWN here**. Preserve each archive independently.
 
 ## Licensing and publication
 
-The prior archive review reported no root `LICENSE` and no configured Git remote. Commit author identity and historical attribution require reconciliation. No code should be represented as cleared for public MIT publication until ownership, contributor permissions, third-party dependencies, and license obligations are reviewed.
+No root `LICENSE`, no Git remote. Commit authorship requires reconciliation. Nothing is cleared for public publication until ownership, contributors, dependencies and license obligations are reviewed.
 
-## This package's limits
+## Package scope
 
-The current task environment contains the uploaded `quantumtrade-docsall.zip` and `.rar` documentation bundles, plus prior audit records. It does not contain the original `quantumtrade.zip` or `quantumtrade.rar` implementation bytes in the active working directory.
-
-Therefore this deliverable is a **documentation modernization overlay**, not a rebuilt full v1.6 source archive. It does not include source code, alter Git state, or claim fresh tests.
+This archive contains source plus documentation overlay. The audit added `docs/07-audit/` and made documentation-only edits; no application code, Git metadata, or original backups were modified.

@@ -2,24 +2,25 @@
 
 **Project documentation baseline:** v1.6 source snapshot  
 **Source commit:** `8fae47794f6770f9d45497759733dfd95fc326aa`  
-**Status:** Documentation modernization overlay — not a source-code release
+**Status:** Documentation modernization overlay, reconciled against the v1.6 source on 2026-11-21 (see `docs/07-audit/`). Not a source-code release.
 
 QuantumTrade is being documented as a self-hosted, AI-assisted algorithmic cryptocurrency trading platform. The near-term product direction is deliberately narrower than the historical multi-broker product plans: prioritize a reliable spot-trading foundation, research, backtesting, risk controls, and paper trading before considering live execution or additional venues.
 
 > **Important:** This README describes the proposed product direction and the known v1.6 baseline separately. It does not certify that every planned capability is implemented.
 
-## What v1.6 is known to contain
+## What v1.6 contains (source-verified 2026-11-21)
 
-The archived v1.6 source has been inspected as a historical implementation snapshot. The prior source inventory identified:
+- **17 strategy modules** in `modules/strategies/` (16 registered for API/CLI use, plus the `no_trade` control). Only `macd_crossover` and `bollinger_reversion` have dedicated tests; the rest are smoke-tested. `candlestick_strategy` and `chart_pattern_strategy` are experimental. See `docs/07-audit/QUANTUMTRADE_V1_6_SOURCE_RECONCILIATION.md` §3.
+- Indicators, backtesting, walk-forward, Monte Carlo, optimization and robustness modules (fidelity not independently validated).
+- **Binance Spot REST adapter** (stdlib `urllib`; MARKET/LIMIT orders; client-order-id idempotency within one submit call). There is **no** exchange WebSocket client and **no** exchange-filter validation (only a hard-coded $5.50 minimum notional).
+- **Application REST + WebSocket server** (`bin/qt_server.py`, `api/`). The WebSocket is the app's own broadcast stream to clients, not a market-data feed. The API's "live" mode is hard-wired to Binance **testnet** (`api/server.py:75`).
+- A shared `BotSession` loop used by `paper_trade.py`, `live_trade.py` and the API.
+- **SQLite** persistence (`infra/persistence/state_store.py`).
+- A Python/`click` CLI (`qt.py`). No React dashboard exists.
 
-- 17 strategy implementation modules.
-- Technical-indicator and strategy research utilities.
-- Backtesting and optimization/robustness-related functionality.
-- A Binance Spot integration.
-- REST and WebSocket/session control components.
-- A Python CLI-oriented application rather than the broad React product described in older plans.
+**Not present:** supervised ML, RL, LSTM/Transformer, multi-agent AI or model training (`ai/` consists of four empty files); PostgreSQL/Redis/Supabase/Kubernetes integration (PostgreSQL is a Docker Compose service only, with no code using it).
 
-These are inventory-level findings, not a guarantee that every path is production-ready. Consult `docs/06-quality/IMPLEMENTATION_STATUS.md` and the source tree before relying on an individual feature.
+**Test status (recorded run, isolated copy, Python 3.12.3, network-guarded):** `python run_tests.py` exited 1 with **1204 passed, 1 failed** (1205 total). The failure, `test_qt_analytics_balance`, is a CLI bug (`average_price` vs `avg_price`), not an order-path issue. A passing suite is not live-readiness evidence.
 
 ## Product direction
 
@@ -30,7 +31,7 @@ These are inventory-level findings, not a guarantee that every path is productio
 - One exchange/venue at a time.
 - Research and historical backtesting.
 - Paper trading and explicit operational safety gates.
-- Small-capital-aware order sizing and venue-rule validation.
+- Small-capital-aware order sizing (implemented: ATR sizer and $5.50 floor) and venue-rule validation (**proposed**, not implemented).
 - AI/ML as research and decision-support capabilities, not an independent authority to submit orders.
 
 ### Explicitly not part of the initial release
@@ -43,7 +44,7 @@ These are inventory-level findings, not a guarantee that every path is productio
 
 ## Safety statement
 
-Trading is disabled by default. Do not start `live_trade.py` automatically. No live trading, broker/exchange calls, or production deployment should be inferred from a successful test run. The known REST order-submission safety inconsistency is a release blocker; see `docs/03-safety/EXECUTION_SAFETY.md`.
+Trading is disabled by default. Do not start `live_trade.py` automatically. No live trading, broker/exchange calls, or production deployment should be inferred from a successful test run. **SAF-01 is confirmed and OPEN:** after a BotSession daily-loss halt, REST `POST /api/v1/orders` still fills orders (reproduced offline in paper mode). Related findings SAF-02…SAF-12 are listed in `docs/07-audit/QUANTUMTRADE_V1_6_SAFETY_AUDIT.md`. Treat all of them as release blockers.
 
 ## Documentation map
 
@@ -57,10 +58,11 @@ Trading is disabled by default. Do not start `live_trade.py` automatically. No l
 - `docs/08-roadmap/ROADMAP.md` — incremental work sequence.
 - `docs/DOCUMENTATION_CHANGE_REGISTER.md` — proposed document modifications.
 - `docs/SOURCE_PROVENANCE.md` — archive identity and limitations.
+- `docs/07-audit/` — source reconciliation, safety audit, documentation changelog, backlog, manifest and evidence.
 
 ## Development guardrails
 
-The v1.6 repository instructions previously inspected specify Python 3.12, standard-library-only dependencies, `Decimal` for monetary values, preservation of `core/**` unless project instructions are explicitly changed, use of the project's custom `run_tests.py`, and human confirmation before live trading. Verify these instructions against the exact working tree before changing code.
+The repository instructions specify `Decimal` for monetary values, preservation of `core/**` unless project instructions are explicitly changed, the custom `run_tests.py` runner, and human confirmation before live trading. Verified dependency facts: the engine and API are standard-library-only, but the CLI imports `click` (not declared in `pyproject.toml`), and the declared `pydantic` dependency is not imported anywhere. `pyproject.toml` requires Python >=3.11; repository instructions say 3.12; the author's bytecode is 3.14.
 
 ## Versioning and evidence
 

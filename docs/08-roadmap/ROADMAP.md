@@ -15,7 +15,7 @@ This roadmap is a proposed sequence. It does not claim that any milestone has st
 ## M1 — Execution safety
 
 - Map every order-entry route.
-- Reproduce the daily-loss halt / REST submission inconsistency in paper mode.
+- ~~Reproduce the daily-loss halt / REST submission inconsistency in paper mode.~~ **Done 2026-11-21** (SAF-01, see safety audit). Remaining M1 items are unstarted; see `docs/07-audit/QUANTUMTRADE_V1_6_IMPLEMENTATION_BACKLOG.md` P0-1…P0-4.
 - Design one authoritative authorization boundary.
 - Add regression tests for halt, emergency stop, restart, duplicate orders, and unknown outcomes.
 - Independently review the remediation.

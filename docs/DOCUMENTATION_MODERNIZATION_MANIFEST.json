@@ -1,7 +1,7 @@
 {
-  "package": "QuantumTrade v1.6 Updated Documentation Archive",
-  "source_archive": "quantumtrade.zip",
-  "source_archive_size_bytes": 3385835,
+  "package": "QuantumTrade v1.6 Final Audit Documentation Archive",
+  "source_archive": "QuantumTrade_v1.6_Updated.zip",
+  "source_archive_size_bytes": 3384788,
   "source_git_branch": "v1.6",
   "source_git_head": "8fae47794f6770f9d45497759733dfd95fc326aa",
   "generated_date": "2026-11-21",
@@ -17,6 +17,11 @@
     "docs/06-quality/ARCHIVE_AND_TEST_NOTES.md",
     "docs/06-quality/IMPLEMENTATION_STATUS.md",
     "docs/06-quality/VALIDATION_POLICY.md",
+    "docs/07-audit/QUANTUMTRADE_V1_6_ARCHIVE_MANIFEST.csv",
+    "docs/07-audit/QUANTUMTRADE_V1_6_DOCUMENTATION_CHANGELOG.md",
+    "docs/07-audit/QUANTUMTRADE_V1_6_IMPLEMENTATION_BACKLOG.md",
+    "docs/07-audit/QUANTUMTRADE_V1_6_SAFETY_AUDIT.md",
+    "docs/07-audit/QUANTUMTRADE_V1_6_SOURCE_RECONCILIATION.md",
     "docs/08-roadmap/ROADMAP.md",
     "docs/DOCUMENTATION_CHANGE_REGISTER.md",
     "docs/README.md",
@@ -29,6 +34,83 @@
   ],
   "application_source_changed": false,
   "git_metadata_changed": false,
-  "tests_run": false,
-  "note": "Separate generated archive. Original quantumtrade.zip and quantumtrade.rar in the Library are unchanged. Existing legacy documentation remains in place; docs/README.md establishes canonical precedence."
+  "tests_run": true,
+  "note": "The project-file CSV manifest excludes itself; the JSON manifest is included as a row and its SHA-256 is verified. Git internals are excluded from the CSV and are separately preserved in the archive. Legacy root documentation remains in place and is flagged stale in docs/DOCUMENTATION_CHANGE_REGISTER.md.",
+  "audit_date": "2026-11-21",
+  "source_archive_sha256": "2627fd3458ba1862267565ec50f24819830842df4685e94ba57fde37ee016661",
+  "test_result": {
+    "command": "python3 run_tests.py (isolated copy, network-guarded, Python 3.12.3)",
+    "exit_code": 1,
+    "passed": 1204,
+    "failed": 1,
+    "total": 1205,
+    "failing_test": "tests/test_cli.py::TestCLIIntegration::test_qt_analytics_balance",
+    "note": "not a passing suite"
+  },
+  "safety_findings_open": [
+    "SAF-01",
+    "SAF-02",
+    "SAF-03",
+    "SAF-04",
+    "SAF-05",
+    "SAF-06",
+    "SAF-07",
+    "SAF-08",
+    "SAF-09",
+    "SAF-10",
+    "SAF-11",
+    "SAF-12"
+  ],
+  "documentation_files_modified_this_task": [
+    "CLAUDE.md",
+    "README.md",
+    "docs/01-foundation/PRODUCT_SCOPE.md",
+    "docs/02-architecture/SYSTEM_OVERVIEW.md",
+    "docs/03-safety/EXECUTION_SAFETY.md",
+    "docs/04-trading/RESEARCH_AND_BACKTESTING.md",
+    "docs/05-ai-ml/AI_ML_POLICY.md",
+    "docs/06-quality/ARCHIVE_AND_TEST_NOTES.md",
+    "docs/06-quality/IMPLEMENTATION_STATUS.md",
+    "docs/06-quality/VALIDATION_POLICY.md",
+    "docs/08-roadmap/ROADMAP.md",
+    "docs/DOCUMENTATION_CHANGE_REGISTER.md",
+    "docs/README.md",
+    "docs/SOURCE_PROVENANCE.md"
+  ],
+  "documentation_files_added_this_task": [
+    "docs/07-audit/QUANTUMTRADE_V1_6_DOCUMENTATION_CHANGELOG.md",
+    "docs/07-audit/QUANTUMTRADE_V1_6_IMPLEMENTATION_BACKLOG.md",
+    "docs/07-audit/QUANTUMTRADE_V1_6_SAFETY_AUDIT.md",
+    "docs/07-audit/QUANTUMTRADE_V1_6_SOURCE_RECONCILIATION.md",
+    "docs/07-audit/evidence/proof_output_run1_inconclusive_P1.json",
+    "docs/07-audit/evidence/proof_output_run2.json",
+    "docs/07-audit/evidence/proof_safety_paths.py",
+    "docs/07-audit/evidence/proof_safety_paths_v2.py",
+    "docs/07-audit/evidence/run_tests_full.log"
+  ],
+  "file_manifest": "docs/07-audit/QUANTUMTRADE_V1_6_ARCHIVE_MANIFEST.csv",
+  "audit_package_reviewed": {
+    "filename": "QuantumTrade_v1_6_Audited.zip",
+    "size_bytes": 3453002,
+    "sha256": "065fa47818a521d21124dd8fb971a8e4b7957d6afb2394ef8d3dc358ec0e1578",
+    "zip_entries": 1454,
+    "file_entries": 1059,
+    "directory_entries": 395,
+    "zip_integrity": "PASS"
+  },
+  "project_file_manifest_validation": {
+    "manifest_path": "docs/07-audit/QUANTUMTRADE_V1_6_ARCHIVE_MANIFEST.csv",
+    "records": 595,
+    "unique_paths": 595,
+    "scope": "All non-.git project files in the reviewed archive except the manifest CSV itself; paths are relative to the repository root.",
+    "git_file_entries_excluded": 463,
+    "all_recorded_sha256_values_match_reviewed_archive": true
+  },
+  "quality_checks": {
+    "markdown_files_scanned": 50,
+    "broken_local_markdown_links": 0,
+    "approximate_source_line_placeholders_remaining_in_audit_reports": 0,
+    "git_branch_and_head_verified": true,
+    "application_source_and_test_code_modified_in_final_review": false
+  }
 }

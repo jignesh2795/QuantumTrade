@@ -4,6 +4,14 @@
 
 The v1.6 source inventory reported 17 strategy implementation modules. Maintain a generated inventory with source path, class/function entry point, required indicators, supported symbols/timeframes, parameter schema, and test references. Do not infer strategy quality from the count.
 
+### Verified inventory (2026-11-21)
+
+17 modules; the per-strategy table (entry point, parameters, indicators, tests, status) is in `docs/07-audit/QUANTUMTRADE_V1_6_SOURCE_RECONCILIATION.md` §3. Summary: 2 strategies have dedicated tests, 15 are smoke-tested (`tests/modules/strategies/test_strategy_smoke.py`, 2 test functions), no indicator unit tests exist, 2 are experimental, and warm-up seeds closing prices only.
+
+### Verified execution-model facts
+
+Paper/backtest fills are IMMEDIATE at the last trade price with a 0.1% fee (`core/execution/execution_engine.py`); **no slippage model** in execution (only `core/robustness/stress_tester.py`); live fills record fee `"0"`. Backtesting, walk-forward, Monte Carlo, optimizer, overfitting-detector and reality-check modules exist under `modules/backtesting/` and their tests pass; the requirements below are policy, and enforcement of each is not verified.
+
 ## Strategy lifecycle
 
 1. Define the hypothesis and intended market regime.

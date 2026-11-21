@@ -12,6 +12,7 @@ This directory contains the modernized canonical documentation set for the v1.6 
 - `06-quality/IMPLEMENTATION_STATUS.md`
 - `06-quality/VALIDATION_POLICY.md`
 - `06-quality/ARCHIVE_AND_TEST_NOTES.md`
+- `07-audit/` (reconciliation, safety audit, changelog, backlog, manifest, evidence)
 - `08-roadmap/ROADMAP.md`
 
 ## Historical root-level documents
@@ -26,3 +27,5 @@ Where older root-level plans or status documents conflict with the canonical doc
 - **Reported**: present in prior audit notes but not independently rerun in this packaging step.
 - **Proposed**: intended future behavior or roadmap.
 - **Unknown**: insufficient current evidence; never treat as passing or implemented.
+
+The root `README.md` and this file use the same labels and canonical list. Last reconciled against source: 2026-11-21.

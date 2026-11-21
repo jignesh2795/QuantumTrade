@@ -9,6 +9,10 @@
 - A partial run is not a full-suite pass.
 - Historical reports are not current test evidence.
 
+## Runner notes (verified)
+
+`run_tests.py` discovers pytest-style classes without pytest, using the root `pytest.py` shim. Run it on a copy of the tree, with outbound network blocked, and record exit code and counts. Real pytest cannot be run from the repo root without removing the shim.
+
 ## Required validation layers
 
 1. Static checks and import checks.
