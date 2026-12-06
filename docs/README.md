@@ -12,7 +12,7 @@ This directory contains the modernized canonical documentation set for the v1.6 
 - `06-quality/IMPLEMENTATION_STATUS.md`
 - `06-quality/VALIDATION_POLICY.md`
 - `06-quality/ARCHIVE_AND_TEST_NOTES.md`
-- `07-audit/` (reconciliation, safety audit, changelog, backlog, manifest, evidence)
+- `07-audit/` (reconciliation, safety audit, changelog, backlog, manifest, evidence, remediation design, policy decisions, WP-0/WP-1 implementation record)
 - `08-roadmap/ROADMAP.md`
 
 ## Historical root-level documents

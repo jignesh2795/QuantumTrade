@@ -112,7 +112,13 @@ class TradingEngineService:
 
         # Persistence setup
         self.state_store = StateStore(db_path=self.db_path)
-        self.state_store.attach(self.event_bus)
+        self.state_store.attach(
+            self.event_bus,
+            snapshot_provider=lambda: (
+                self.wallet_manager.current_wallet,
+                self.position_manager.all_positions(),
+            ),
+        )
 
         # Broker facade setup
         self.paper_broker = PaperBrokerAdapter(self.execution_engine)

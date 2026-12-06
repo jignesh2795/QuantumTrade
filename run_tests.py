@@ -267,7 +267,14 @@ def main():
                         help="Stop on first failure")
     parser.add_argument("--fast",           action="store_true",
                         help="Fast run (skip slow integration tests)")
+    parser.add_argument("--offline",        action="store_true",
+                        help="Block non-loopback DNS and TCP access before importing tests")
     args = parser.parse_args()
+
+    if args.offline:
+        from tests.support.offline_network_guard import install_offline_network_guard
+        install_offline_network_guard()
+        print("  Offline network guard: non-loopback DNS/TCP blocked")
 
     print(f"\n{'=' * 60}")
     print(f"  QuantumTrade Test Suite")
