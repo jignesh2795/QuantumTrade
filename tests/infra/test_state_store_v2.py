@@ -305,6 +305,20 @@ class TestOrderJournalV2:
                 pass
             store.close()
 
+    def test_empty_idempotency_key_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = StateStore(Path(tmp) / "empty-key.db")
+            try:
+                store.create_order_record(
+                    local_order_id="local-empty", idempotency_key="", request_hash="h",
+                    client_order_id="client-empty", symbol="BTCUSDT", side="BUY",
+                    order_type="MARKET", requested_quantity=Decimal("1"),
+                )
+                raise AssertionError("expected empty idempotency key rejection")
+            except ValueError as exc:
+                assert "idempotency_key" in str(exc)
+            store.close()
+
     def test_state_transition_and_fill_monotonicity_are_enforced(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = StateStore(Path(tmp) / "transitions.db")
@@ -351,6 +365,26 @@ class TestHaltStateV2:
             assert cleared.acknowledged_by == "operator"
             assert reopened.list_active_halts() == []
             reopened.close()
+
+    def test_halt_cannot_be_cleared_while_any_order_is_unresolved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = StateStore(Path(tmp) / "halt-unresolved.db")
+            store.record_halt(reason="unknown_order", source="reconciler")
+            store.create_order_record(
+                local_order_id="local-unknown", idempotency_key=None, request_hash="h",
+                client_order_id="client-unknown", symbol="BTCUSDT", side="BUY",
+                order_type="MARKET", requested_quantity=Decimal("1"),
+            )
+            store.update_order_record("local-unknown", state="UNKNOWN")
+            try:
+                store.acknowledge_and_clear_halt(acknowledged_by="operator")
+                raise AssertionError("expected unresolved order to block halt clearance")
+            except RuntimeError as exc:
+                assert "unresolved order" in str(exc)
+            store.update_order_record("local-unknown", state="REJECTED")
+            cleared = store.acknowledge_and_clear_halt(acknowledged_by="operator")
+            assert cleared.cleared_at is not None
+            store.close()
 
     def test_clear_does_not_delete_active_halt_or_order_journal(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -479,6 +479,8 @@ class StateStore:
     ) -> OrderJournalRecord:
         if not all((local_order_id, request_hash, client_order_id, symbol)):
             raise ValueError("order identifiers, request_hash and symbol are required")
+        if idempotency_key is not None and not idempotency_key.strip():
+            raise ValueError("idempotency_key must be non-empty when supplied")
         side = side.upper()
         order_type = order_type.upper()
         state = state.upper()
@@ -496,7 +498,7 @@ class StateStore:
             raise ValueError("MARKET order must not have limit_price")
         now = (created_at or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
         with self._connect() as conn:
-            if idempotency_key:
+            if idempotency_key is not None:
                 row = conn.execute(
                     "SELECT * FROM order_journal WHERE idempotency_key=?", (idempotency_key,)
                 ).fetchone()
@@ -693,6 +695,14 @@ class StateStore:
             if row is None:
                 raise KeyError(scope_key)
             if row[9] is None:
+                unresolved = conn.execute(
+                    "SELECT COUNT(*) FROM order_journal "
+                    "WHERE state IN ('PREPARED','ACCEPTED','PARTIALLY_FILLED','UNKNOWN')"
+                ).fetchone()[0]
+                if unresolved:
+                    raise RuntimeError(
+                        f"Cannot clear halt while {unresolved} unresolved order(s) remain"
+                    )
                 conn.execute(
                     "UPDATE halt_state SET acknowledged_by=?, acknowledged_at=?, cleared_at=? WHERE scope_key=?",
                     (acknowledged_by.strip(), now, now, scope_key),
