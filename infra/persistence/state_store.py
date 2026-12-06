@@ -474,6 +474,37 @@ class StateStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    @staticmethod
+    def _validate_order_fill_invariants(
+        state: str,
+        requested_quantity: Decimal,
+        cumulative_filled_quantity: Decimal,
+        average_fill_price: Decimal | None,
+    ) -> None:
+        """Reject journal states whose fill facts contradict the order lifecycle."""
+        if state in {"PREPARED", "ACCEPTED", "REJECTED"}:
+            if cumulative_filled_quantity != 0 or average_fill_price is not None:
+                raise ValueError(
+                    f"{state} order cannot contain fill quantity or average fill price"
+                )
+        elif state == "PARTIALLY_FILLED":
+            if not (Decimal("0") < cumulative_filled_quantity < requested_quantity):
+                raise ValueError(
+                    "PARTIALLY_FILLED quantity must be greater than zero and less than requested quantity"
+                )
+            if average_fill_price is None:
+                raise ValueError("PARTIALLY_FILLED order requires average_fill_price")
+        elif state == "FILLED":
+            if cumulative_filled_quantity != requested_quantity:
+                raise ValueError("FILLED order quantity must equal requested quantity")
+            if average_fill_price is None:
+                raise ValueError("FILLED order requires average_fill_price")
+        elif state == "CANCELED":
+            if cumulative_filled_quantity >= requested_quantity:
+                raise ValueError("CANCELED order quantity must be less than requested quantity")
+            if cumulative_filled_quantity > 0 and average_fill_price is None:
+                raise ValueError("CANCELED order with fills requires average_fill_price")
+
     # ------------------------------------------------------------------
     # Durable order journal (schema v2)
     # ------------------------------------------------------------------
@@ -502,6 +533,7 @@ class StateStore:
             raise ValueError("LIMIT order requires a positive limit_price")
         if order_type == "MARKET" and price is not None:
             raise ValueError("MARKET order must not have limit_price")
+        self._validate_order_fill_invariants(state, qty, Decimal("0"), None)
         now = (created_at or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
         with self._connect() as conn:
             if idempotency_key is not None:
@@ -554,6 +586,9 @@ class StateStore:
             avg = current.average_fill_price if average_fill_price is None else self._decimal(average_fill_price, "average_fill_price")
             if avg is not None and avg <= 0:
                 raise ValueError("average_fill_price must be positive")
+            self._validate_order_fill_invariants(
+                state, current.requested_quantity, filled, avg
+            )
             now = self._now()
             conn.execute(
                 """UPDATE order_journal SET state=?, cumulative_filled_quantity=?,

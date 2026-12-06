@@ -366,7 +366,11 @@ class TestOrderJournalV2:
                 client_order_id="client-1", symbol="BTCUSDT", side="BUY",
                 order_type="MARKET", requested_quantity=Decimal("2"),
             )
-            store.update_order_record("local-1", state="PARTIALLY_FILLED", cumulative_filled_quantity=Decimal("1"))
+            store.update_order_record(
+                "local-1", state="PARTIALLY_FILLED",
+                cumulative_filled_quantity=Decimal("1"),
+                average_fill_price=Decimal("100"),
+            )
             try:
                 store.update_order_record("local-1", state="UNKNOWN", cumulative_filled_quantity=Decimal("0.5"))
                 raise AssertionError("expected monotonic fill rejection")
@@ -379,6 +383,107 @@ class TestOrderJournalV2:
             except ValueError as exc:
                 assert "Invalid order transition" in str(exc)
             store.close()
+
+
+    def test_filled_state_requires_full_quantity_and_average_price(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = StateStore(Path(tmp) / "filled-invariants.db")
+            store.create_order_record(
+                local_order_id="filled-1", idempotency_key=None, request_hash="h",
+                client_order_id="filled-client-1", symbol="BTCUSDT", side="BUY",
+                order_type="MARKET", requested_quantity=Decimal("2"),
+            )
+            try:
+                store.update_order_record(
+                    "filled-1", state="FILLED",
+                    cumulative_filled_quantity=Decimal("1"),
+                    average_fill_price=Decimal("100"),
+                )
+                raise AssertionError("expected incomplete FILLED quantity rejection")
+            except ValueError as exc:
+                assert "equal requested quantity" in str(exc)
+
+            try:
+                store.update_order_record(
+                    "filled-1", state="FILLED",
+                    cumulative_filled_quantity=Decimal("2"),
+                )
+                raise AssertionError("expected FILLED average price requirement")
+            except ValueError as exc:
+                assert "average_fill_price" in str(exc)
+
+            filled = store.update_order_record(
+                "filled-1", state="FILLED",
+                cumulative_filled_quantity=Decimal("2"),
+                average_fill_price=Decimal("100"),
+            )
+            assert filled.state == "FILLED"
+            assert filled.cumulative_filled_quantity == Decimal("2")
+            store.close()
+
+    def test_partial_rejected_and_canceled_fill_invariants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = StateStore(Path(tmp) / "other-fill-invariants.db")
+            store.create_order_record(
+                local_order_id="partial-1", idempotency_key=None, request_hash="h",
+                client_order_id="partial-client-1", symbol="BTCUSDT", side="BUY",
+                order_type="MARKET", requested_quantity=Decimal("2"),
+            )
+            for quantity in (Decimal("0"), Decimal("2")):
+                try:
+                    store.update_order_record(
+                        "partial-1", state="PARTIALLY_FILLED",
+                        cumulative_filled_quantity=quantity,
+                        average_fill_price=Decimal("100"),
+                    )
+                    raise AssertionError("expected partial-fill quantity bounds rejection")
+                except ValueError as exc:
+                    assert "PARTIALLY_FILLED quantity" in str(exc)
+
+            try:
+                store.update_order_record(
+                    "partial-1", state="PARTIALLY_FILLED",
+                    cumulative_filled_quantity=Decimal("1"),
+                )
+                raise AssertionError("expected partial-fill average price requirement")
+            except ValueError as exc:
+                assert "average_fill_price" in str(exc)
+
+            store.update_order_record(
+                "partial-1", state="PARTIALLY_FILLED",
+                cumulative_filled_quantity=Decimal("1"),
+                average_fill_price=Decimal("100"),
+            )
+            try:
+                store.update_order_record(
+                    "partial-1", state="CANCELED",
+                    cumulative_filled_quantity=Decimal("2"),
+                )
+                raise AssertionError("expected fully-filled order not to be labeled canceled")
+            except ValueError as exc:
+                assert "less than requested quantity" in str(exc)
+
+            canceled = store.update_order_record("partial-1", state="CANCELED")
+            assert canceled.state == "CANCELED"
+            assert canceled.cumulative_filled_quantity == Decimal("1")
+            store.close()
+
+            rejected = StateStore(Path(tmp) / "rejected-fill-invariants.db")
+            rejected.create_order_record(
+                local_order_id="reject-1", idempotency_key=None, request_hash="h",
+                client_order_id="reject-client-1", symbol="BTCUSDT", side="BUY",
+                order_type="MARKET", requested_quantity=Decimal("2"),
+            )
+            try:
+                rejected.update_order_record(
+                    "reject-1", state="REJECTED",
+                    cumulative_filled_quantity=Decimal("1"),
+                )
+                raise AssertionError("expected rejected order fill quantity rejection")
+            except ValueError as exc:
+                assert "REJECTED order cannot contain fill quantity" in str(exc)
+            rejected.update_order_record("reject-1", state="REJECTED")
+            rejected.close()
 
 
 class TestHaltStateV2:
