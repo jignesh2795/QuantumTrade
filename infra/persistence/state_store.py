@@ -482,8 +482,6 @@ class StateStore:
         average_fill_price: Decimal | None,
     ) -> None:
         """Reject journal states whose fill facts contradict the order lifecycle."""
-        if cumulative_filled_quantity == 0 and average_fill_price is not None:
-            raise ValueError("average_fill_price requires a positive cumulative fill quantity")
         if state in {"PREPARED", "ACCEPTED", "REJECTED"}:
             if cumulative_filled_quantity != 0 or average_fill_price is not None:
                 raise ValueError(
@@ -504,6 +502,8 @@ class StateStore:
         elif state == "CANCELED":
             if cumulative_filled_quantity >= requested_quantity:
                 raise ValueError("CANCELED order quantity must be less than requested quantity")
+            if cumulative_filled_quantity == 0 and average_fill_price is not None:
+                raise ValueError("CANCELED order cannot have an average fill price without fills")
             if cumulative_filled_quantity > 0 and average_fill_price is None:
                 raise ValueError("CANCELED order with fills requires average_fill_price")
 
