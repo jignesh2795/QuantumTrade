@@ -421,6 +421,27 @@ class TestOrderJournalV2:
             assert filled.cumulative_filled_quantity == Decimal("2")
             store.close()
 
+    def test_average_fill_price_requires_a_nonzero_fill(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = StateStore(Path(tmp) / "zero-fill-price.db")
+            store.create_order_record(
+                local_order_id="zero-1", idempotency_key=None, request_hash="h",
+                client_order_id="zero-client-1", symbol="BTCUSDT", side="BUY",
+                order_type="MARKET", requested_quantity=Decimal("2"),
+            )
+            try:
+                store.update_order_record(
+                    "zero-1", state="CANCELED",
+                    average_fill_price=Decimal("100"),
+                )
+                raise AssertionError("expected average price without fill rejection")
+            except ValueError as exc:
+                assert "positive cumulative fill quantity" in str(exc)
+            canceled = store.update_order_record("zero-1", state="CANCELED")
+            assert canceled.cumulative_filled_quantity == Decimal("0")
+            assert canceled.average_fill_price is None
+            store.close()
+
     def test_partial_rejected_and_canceled_fill_invariants(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = StateStore(Path(tmp) / "other-fill-invariants.db")
