@@ -44,6 +44,10 @@ Implemented in the overlay:
 - Halt records survive restart. Clearing requires an explicit non-empty acknowledgement actor and is blocked while any PREPARED, ACCEPTED, PARTIALLY_FILLED, or UNKNOWN order remains unresolved.
 - `StateStore.clear()` deliberately preserves order-journal and halt-state tables so a dashboard/state reset cannot erase unresolved exposure or a safety latch.
 
+## Windows teardown correction
+
+The local Windows run exposed two `PermissionError: [WinError 32]` failures after intentionally failing constructor paths (migration rollback and future-schema rejection). `StateStore.__init__` now closes its SQLite connection whenever `_init_db()` raises, and both tests assert that the captured connection is closed before the temporary database directory is removed. This addresses the identified file-handle leak; Windows confirmation is still required from the local validation run.
+
 ## Explicitly not implemented
 
 WP-1 does not yet wire the order journal or halt records into `TradingEngineService.submit_intent`, the REST API, broker adapter, or startup recovery. No service-level gate, typed broker outcome, REST idempotency, emergency-stop route, exchange filter validation, or order reconciliation logic is implemented by this package. Those depend on WP-2 through WP-5.

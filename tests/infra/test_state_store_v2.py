@@ -119,11 +119,30 @@ class TestStateStoreV2Migration:
             conn.commit()
             conn.close()
 
+            opened_connections = []
+            original_connect = sqlite3.connect
+
+            def tracked_connect(*args, **kwargs):
+                connection = original_connect(*args, **kwargs)
+                opened_connections.append(connection)
+                return connection
+
+            sqlite3.connect = tracked_connect
             try:
-                StateStore(db)
-                raise AssertionError("expected migration failure")
-            except sqlite3.IntegrityError as exc:
-                assert "injected migration failure" in str(exc)
+                try:
+                    StateStore(db)
+                    raise AssertionError("expected migration failure")
+                except sqlite3.IntegrityError as exc:
+                    assert "injected migration failure" in str(exc)
+            finally:
+                sqlite3.connect = original_connect
+
+            assert len(opened_connections) == 1
+            try:
+                opened_connections[0].execute("SELECT 1")
+                raise AssertionError("failed constructor retained an open SQLite connection")
+            except sqlite3.ProgrammingError as exc:
+                assert "closed" in str(exc).lower()
 
             check = sqlite3.connect(db)
             try:
@@ -150,11 +169,31 @@ class TestStateStoreV2Migration:
             """)
             conn.commit()
             conn.close()
+            opened_connections = []
+            original_connect = sqlite3.connect
+
+            def tracked_connect(*args, **kwargs):
+                connection = original_connect(*args, **kwargs)
+                opened_connections.append(connection)
+                return connection
+
+            sqlite3.connect = tracked_connect
             try:
-                StateStore(db)
-                raise AssertionError("expected newer schema rejection")
-            except RuntimeError as exc:
-                assert "newer than supported" in str(exc)
+                try:
+                    StateStore(db)
+                    raise AssertionError("expected newer schema rejection")
+                except RuntimeError as exc:
+                    assert "newer than supported" in str(exc)
+            finally:
+                sqlite3.connect = original_connect
+
+            assert len(opened_connections) == 1
+            try:
+                opened_connections[0].execute("SELECT 1")
+                raise AssertionError("failed constructor retained an open SQLite connection")
+            except sqlite3.ProgrammingError as exc:
+                assert "closed" in str(exc).lower()
+
             check = sqlite3.connect(db)
             try:
                 assert check.execute("SELECT schema_version FROM state_meta").fetchone()[0] == 3

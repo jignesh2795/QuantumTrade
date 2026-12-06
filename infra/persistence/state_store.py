@@ -96,7 +96,13 @@ class StateStore:
         self._lock = threading.RLock()
         self._snapshot_provider: SnapshotProvider | None = None
         self._attached = False
-        self._init_db()
+        try:
+            self._init_db()
+        except BaseException:
+            # A failed migration must not retain a Windows file handle.  The
+            # constructor raises, so callers cannot otherwise close this store.
+            self.close()
+            raise
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
