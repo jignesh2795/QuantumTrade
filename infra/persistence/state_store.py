@@ -502,10 +502,13 @@ class StateStore:
         elif state == "CANCELED":
             if cumulative_filled_quantity >= requested_quantity:
                 raise ValueError("CANCELED order quantity must be less than requested quantity")
-            if cumulative_filled_quantity == 0 and average_fill_price is not None:
-                raise ValueError("CANCELED order cannot have an average fill price without fills")
             if cumulative_filled_quantity > 0 and average_fill_price is None:
                 raise ValueError("CANCELED order with fills requires average_fill_price")
+
+        # Apply this cross-state invariant after lifecycle-specific checks so a
+        # zero-quantity PARTIALLY_FILLED record reports its quantity violation.
+        if cumulative_filled_quantity == 0 and average_fill_price is not None:
+            raise ValueError("average_fill_price requires a positive cumulative fill quantity")
 
     # ------------------------------------------------------------------
     # Durable order journal (schema v2)

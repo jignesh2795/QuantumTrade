@@ -437,7 +437,7 @@ class TestOrderJournalV2:
                     )
                     raise AssertionError("expected average price without fill rejection")
                 except ValueError as exc:
-                    assert "without fills" in str(exc)
+                    assert "positive cumulative fill quantity" in str(exc)
                 canceled = store.update_order_record("zero-1", state="CANCELED")
                 assert canceled.cumulative_filled_quantity == Decimal("0")
                 assert canceled.average_fill_price is None
