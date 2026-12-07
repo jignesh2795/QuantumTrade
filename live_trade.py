@@ -166,6 +166,14 @@ class LiveTradingSession:
                 clock=self._service.clock,
             )
         )
+        self._service.mark_reconciliation_ready(True)
+        if result.free_base_quantity is not None:
+            self._service.set_reconciled_free_base_quantity(
+                symbol, result.free_base_quantity
+            )
+        # Construction occurs only after main() has passed the explicit
+        # CLI confirmation (or the caller explicitly selected --testnet).
+        self._service.arm_live()
 
         # ── Shared orchestration: BotSession (single tick/poll path) ─────────
         from application.bot_session import BotSession
