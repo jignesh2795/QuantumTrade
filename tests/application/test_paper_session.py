@@ -56,6 +56,8 @@ class TestPaperSessionPipeline:
             initial_balance=Decimal("100.0"),
             atr_sizing=False,
             trailing_stop_pct=trailing_stop_pct,
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         )
         session.service.start()
         return session
