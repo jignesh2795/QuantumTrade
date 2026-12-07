@@ -114,7 +114,12 @@ def _build_strategy(name: str, symbol: str):
 # ─── live gate ────────────────────────────────────────────────────────────────
 
 def _require_armed(ctx: ApiContext) -> None:
-    """Live-mode session actions require the per-process arm gate."""
+    """Live-mode session actions require reconciliation and both arm gates."""
+    if ctx.config.mode == "live" and not ctx.service.reconciliation_ready:
+        raise ApiError(
+            409, "ERR_RECONCILIATION_REQUIRED",
+            "Live account startup reconciliation has not been confirmed",
+        )
     if ctx.config.mode == "live" and (not ctx.arm.is_armed or not ctx.service.is_live_armed):
         raise ApiError(
             403, "ERR_LIVE_NOT_ARMED",
@@ -238,5 +243,10 @@ def handle_arm(ctx: ApiContext, params: dict) -> dict:
         ctx.service.arm_live()
     except RuntimeError as exc:
         ctx.arm.reset()
-        raise ApiError(409, "ERR_SAFETY_HALTED", str(exc)) from exc
+        code = (
+            "ERR_RECONCILIATION_REQUIRED"
+            if "reconciliation" in str(exc).lower()
+            else "ERR_SAFETY_HALTED"
+        )
+        raise ApiError(409, code, str(exc)) from exc
     return {"armed": True, "mode": "live"}
