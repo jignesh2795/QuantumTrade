@@ -199,6 +199,10 @@ class BotSession:
     def halted_reason(self) -> Optional[str]:
         return self._halted_reason
 
+    @property
+    def is_closed(self) -> bool:
+        return self._closed
+
     # ── warmup ────────────────────────────────────────────────────────────────
 
     def warmup_from_csv(self, csv_path: str) -> None:

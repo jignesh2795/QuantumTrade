@@ -179,13 +179,12 @@ def handle_start(ctx: ApiContext, params: dict):
 
 
 def handle_stop(ctx: ApiContext, params: dict) -> dict:
-    """Graceful stop: BotSession persists state and stops the service."""
-    _require_armed(ctx)
+    """Authenticated stop remains available after a live safety disarm."""
     with _LOCK:
         session = ctx.session
         if session is None:
             raise ApiError(409, "ERR_SESSION_STATE", "No session has been started")
-        if not session.is_running:
+        if not session.is_running and not ctx.service.is_halted:
             raise ApiError(409, "ERR_SESSION_STATE", "Session is not running")
         stopped_at = datetime.now(timezone.utc)
         session.stop(reason="api session stop")

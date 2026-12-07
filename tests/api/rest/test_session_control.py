@@ -338,8 +338,8 @@ class TestSessionStop:
         assert wallet is not None
         assert wallet.balance == Decimal("49.95")
 
-    def test_halted_session_stop_conflicts(self):
-        """Daily-loss halt: session not running -> stop 409, status shows halt."""
+    def test_halted_session_can_be_stopped_while_disarmed(self):
+        """A safety halt must not block authenticated stop after disarming."""
         with _paper_server(adapter=QueueAdapter([]),
                            initial_balance=Decimal("100.0")) as server:
             _request(server.port, "POST", "/api/v1/session/start",
@@ -351,16 +351,16 @@ class TestSessionStop:
                 session.tick(_snapshot(price))
             assert session.halted_reason == "daily_loss"
             assert not session.is_running
+            assert server.service.is_halted
+
             status, payload = _request(
                 server.port, "POST", "/api/v1/session/stop", token="test-token", body={},
             )
-            _, session_view = _request(
-                server.port, "GET", "/api/v1/session", token="test-token",
-            )
-        assert status == 409
-        assert payload["error"]["code"] == "ERR_SESSION_STATE"
-        assert session_view["data"]["halted_reason"] == "daily_loss"
-        assert session_view["data"]["session_running"] is False
+            assert not server.service.is_running
+            assert session.is_closed
+
+        assert status == 200
+        assert payload["data"]["is_running"] is False
 
 
 class TestSessionView:

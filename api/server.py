@@ -119,7 +119,7 @@ class ApiServer:
         """Stop a running session, close WS connections, shut listeners (idempotent)."""
         self.bridge.stop()
         self.ws.stop()
-        if self.ctx.session is not None and self.ctx.session.is_running:
+        if self.ctx.session is not None and not self.ctx.session.is_closed:
             self.ctx.session.stop(reason="api server shutdown")
         httpd, self._httpd = self._httpd, None
         thread, self._thread = self._thread, None
