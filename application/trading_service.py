@@ -516,9 +516,6 @@ class TradingEngineService:
         if not self._is_running:
             raise RuntimeError("TradingEngineService is not running. Call start() first.")
 
-        if isinstance(self.broker, PaperBrokerAdapter):
-            self.paper_broker.update_snapshot(snapshot)
-
         results: Dict[str, Any] = {
             "symbol": snapshot.symbol,
             "timestamp": snapshot.timestamp.isoformat(),
@@ -535,6 +532,9 @@ class TradingEngineService:
             results["block_code"] = safety_decision.code
             results["block_reason"] = safety_decision.reason
             return results
+
+        if isinstance(self.broker, PaperBrokerAdapter):
+            self.paper_broker.update_snapshot(snapshot)
 
         current_positions = self.position_manager.all_positions()
         current_pos = current_positions.get(snapshot.symbol)
