@@ -1,7 +1,7 @@
 """Deterministic, clock-injected safety observations and read-only submission checks."""
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from core.contracts.market_snapshot import MarketSnapshot
@@ -157,6 +157,19 @@ class LiveSafetyMonitor:
         self._circuit_breaker_active = False
         self._last_price = None
         self._last_snapshot_id = None
+
+    def restore_daily_baseline(self, equity: Decimal, utc_date: str) -> None:
+        """Restore the persisted daily-start equity without clearing any halt."""
+        if not equity.is_finite() or equity < 0:
+            raise ValueError("daily baseline equity must be finite and non-negative")
+        try:
+            day = datetime.strptime(utc_date, "%Y-%m-%d").date()
+        except (TypeError, ValueError) as exc:
+            raise ValueError("utc_date must use YYYY-MM-DD") from exc
+        self.daily_starting_balance = equity
+        self._daily_reset_time = datetime(
+            day.year, day.month, day.day, tzinfo=timezone.utc
+        )
 
     def is_circuit_breaker_active(self) -> bool:
         return self._circuit_breaker_active
