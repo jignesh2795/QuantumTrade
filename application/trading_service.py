@@ -360,6 +360,10 @@ class TradingEngineService:
         return self.evaluate_safety_gate(snapshot)
 
     def evaluate_safety_gate(self, snapshot: MarketSnapshot) -> GateDecision:
+        with self._submission_lock:
+            return self._evaluate_safety_gate_locked(snapshot)
+
+    def _evaluate_safety_gate_locked(self, snapshot: MarketSnapshot) -> GateDecision:
         observed = self.observe_snapshot(snapshot)
         if not observed.allowed:
             return observed
