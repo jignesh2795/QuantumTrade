@@ -782,8 +782,9 @@ class StateStore:
             # Ordinary projections/history can be cleared, but a same-day reset
             # must not manufacture a fresh risk budget.
             conn.execute(
-                "DELETE FROM event_log WHERE event_type != ?",
-                ("DailyRiskBaselineSet",),
+                "DELETE FROM event_log "
+                "WHERE event_type != ? AND event_type NOT LIKE ?",
+                ("DailyRiskBaselineSet", "SafetyPriceBaselineSet:%"),
             )
             conn.execute("UPDATE state_meta SET last_cleared=?", (self._now(),))
 
