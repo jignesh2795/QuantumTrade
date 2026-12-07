@@ -222,6 +222,8 @@ class TradingEngineService:
         with self._submission_lock:
             if self.is_halted:
                 raise RuntimeError("Cannot arm while a safety halt is active")
+            if not self._reconciliation_ready:
+                raise RuntimeError("Cannot arm before successful startup reconciliation")
             self._live_armed = True
 
     def disarm_live(self) -> None:
@@ -481,6 +483,11 @@ class TradingEngineService:
         with self._submission_lock:
             if self.is_halted:
                 raise RuntimeError("Cannot start while a safety halt is active")
+            if self.mode == "live":
+                if not self._reconciliation_ready:
+                    raise RuntimeError("Cannot start live service before successful startup reconciliation")
+                if not self._live_armed:
+                    raise RuntimeError("Cannot start live service while disarmed")
             if self._is_running:
                 return
             self.broker.connect()
