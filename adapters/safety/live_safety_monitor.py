@@ -171,6 +171,10 @@ class LiveSafetyMonitor:
             day.year, day.month, day.day, tzinfo=timezone.utc
         )
 
+    @property
+    def daily_reset_date(self):
+        return self._daily_reset_time.date()
+
     def is_circuit_breaker_active(self) -> bool:
         return self._circuit_breaker_active
 
