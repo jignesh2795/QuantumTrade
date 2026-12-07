@@ -349,7 +349,7 @@ class TradingEngineService:
             safe = self.safety_monitor.observe_snapshot(
                 snapshot, now_utc=now, current_equity=current_equity
             )
-        except (TypeError, ValueError, RuntimeError, Exception) as exc:
+        except Exception as exc:
             return GateDecision(False, "ERR_PERSISTENCE_FAILED", str(exc))
         if not safe:
             self.latch_halt(
