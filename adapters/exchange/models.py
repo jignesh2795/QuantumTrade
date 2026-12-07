@@ -99,6 +99,13 @@ class ExchangePosition:
     unrealized_pnl: Decimal
     free_quantity: Decimal | None = None
 
+    def __post_init__(self) -> None:
+        if self.free_quantity is not None:
+            if not self.free_quantity.is_finite() or self.free_quantity < 0:
+                raise ValueError("free_quantity must be finite and non-negative")
+            if self.quantity >= 0 and self.free_quantity > self.quantity:
+                raise ValueError("free_quantity cannot exceed total position quantity")
+
     # ── Position direction helpers ────────────────────────────────────────────
 
     @property
