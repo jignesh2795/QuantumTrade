@@ -778,7 +778,13 @@ class StateStore:
         with self._connect() as conn:
             conn.execute("DELETE FROM wallet")
             conn.execute("DELETE FROM positions")
-            conn.execute("DELETE FROM event_log")
+            # Keep the persisted daily-loss baseline across dashboard/state resets.
+            # Ordinary projections/history can be cleared, but a same-day reset
+            # must not manufacture a fresh risk budget.
+            conn.execute(
+                "DELETE FROM event_log WHERE event_type != ?",
+                ("DailyRiskBaselineSet",),
+            )
             conn.execute("UPDATE state_meta SET last_cleared=?", (self._now(),))
 
     def close(self) -> None:
