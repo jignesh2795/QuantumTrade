@@ -112,8 +112,8 @@ def handle_order_submit(ctx: ApiContext, body: Dict[str, Any]):
     except (InvalidOperation, ValueError, TypeError):
         raise ApiError(422, "ERR_VALIDATION", f"Invalid quantity: {quantity_raw!r}")
 
-    if quantity <= Decimal("0"):
-        raise ApiError(422, "ERR_VALIDATION", "quantity must be positive")
+    if not quantity.is_finite() or quantity <= Decimal("0"):
+        raise ApiError(422, "ERR_VALIDATION", "quantity must be finite and positive")
 
     price: Decimal | None = None
     price_raw = body.get("price")
@@ -122,8 +122,8 @@ def handle_order_submit(ctx: ApiContext, body: Dict[str, Any]):
             price = Decimal(str(price_raw))
         except (InvalidOperation, ValueError, TypeError):
             raise ApiError(422, "ERR_VALIDATION", f"Invalid price: {price_raw!r}")
-        if price <= Decimal("0"):
-            raise ApiError(422, "ERR_VALIDATION", "price must be positive when specified")
+        if not price.is_finite() or price <= Decimal("0"):
+            raise ApiError(422, "ERR_VALIDATION", "price must be finite and positive when specified")
 
     # ── 4. MARKET price-forging guard (plan C.4) ──────────────────────────
     if order_type_upper == "MARKET" and price is not None:
