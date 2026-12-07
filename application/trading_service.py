@@ -272,6 +272,11 @@ class TradingEngineService:
         return equity
 
     def observe_snapshot(self, snapshot: MarketSnapshot) -> GateDecision:
+        """Serialize one stateful market observation under the service lock."""
+        with self._submission_lock:
+            return self._observe_snapshot_locked(snapshot)
+
+    def _observe_snapshot_locked(self, snapshot: MarketSnapshot) -> GateDecision:
         """Record one market observation; repeated uses of its snapshot ID are idempotent."""
         if snapshot.symbol.strip().upper() != self.symbol.strip().upper():
             return GateDecision(False, "ERR_SYMBOL_MISMATCH", "Snapshot symbol does not match service symbol")
@@ -291,6 +296,11 @@ class TradingEngineService:
         return GateDecision(True, "OK", "Snapshot observed")
 
     def evaluate_snapshot_gate(self, snapshot: MarketSnapshot) -> GateDecision:
+        """Serialize the common preflight for strategy ticks and order requests."""
+        with self._submission_lock:
+            return self._evaluate_snapshot_gate_locked(snapshot)
+
+    def _evaluate_snapshot_gate_locked(self, snapshot: MarketSnapshot) -> GateDecision:
         """Common preflight for every strategy tick and external order request."""
         lifecycle = self.evaluate_lifecycle_gate()
         if not lifecycle.allowed:
@@ -325,6 +335,17 @@ class TradingEngineService:
             return GateDecision(False, "ERR_SNAPSHOT_INVALID", str(exc))
         if not snapshot.last_trade_price.is_finite() or snapshot.last_trade_price <= 0:
             return GateDecision(False, "ERR_SNAPSHOT_INVALID", "Snapshot last trade price must be finite and positive")
+        for field_name, quote_price in (
+            ("bid_price", snapshot.bid_price),
+            ("ask_price", snapshot.ask_price),
+        ):
+            if quote_price is not None and (
+                not quote_price.is_finite() or quote_price <= 0
+            ):
+                return GateDecision(
+                    False, "ERR_SNAPSHOT_INVALID",
+                    f"Snapshot {field_name} must be finite and positive",
+                )
         age = self._seconds(now - snapshot.timestamp)
         if age > max_age:
             return GateDecision(
@@ -378,6 +399,13 @@ class TradingEngineService:
         return GateDecision(False, code, message, retryable=reason in {"SPREAD_LIMIT", "HOURLY_TRADE_LIMIT"})
 
     def evaluate_order_gate(
+        self, intent: TradeIntent, snapshot: MarketSnapshot
+    ) -> GateDecision:
+        """Serialize intent validation, inventory checks, freshness and safety."""
+        with self._submission_lock:
+            return self._evaluate_order_gate_locked(intent, snapshot)
+
+    def _evaluate_order_gate_locked(
         self, intent: TradeIntent, snapshot: MarketSnapshot
     ) -> GateDecision:
         lifecycle = self.evaluate_lifecycle_gate()
