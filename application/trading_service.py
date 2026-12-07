@@ -742,14 +742,13 @@ class TradingEngineService:
                 self.safety_monitor.record_trade(self.clock.now())
                 self._trade_count += 1
                 if self.mode == "live":
-                    filled_quantity = getattr(ex_order, "filled_quantity", Decimal("0"))
-                    current_free = self._reconciled_free_base_quantity.get(intent.symbol.upper(), Decimal("0"))
-                    if intent.side == "BUY":
-                        self._reconciled_free_base_quantity[intent.symbol.upper()] = current_free + filled_quantity
-                    else:
-                        self._reconciled_free_base_quantity[intent.symbol.upper()] = max(
-                            Decimal("0"), current_free - filled_quantity
-                        )
+                    # A fill result does not include authoritative post-trade
+                    # free base balance or base-asset commission/locked-order
+                    # details. Invalidate the startup free-balance observation;
+                    # SELL stays blocked until reconciliation refreshes it.
+                    self._reconciled_free_base_quantity.pop(
+                        intent.symbol.strip().upper(), None
+                    )
                 if intent.side == "BUY":
                     self.trailing_stop_manager.update_peak_on_buy(intent.symbol, snapshot.last_trade_price)
             return True, ex_order, None
