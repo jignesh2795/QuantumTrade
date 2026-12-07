@@ -127,6 +127,40 @@ class TestLiveSafetyMonitor:
         assert monitor.check_daily_loss(current_balance) is False
 
 
+    def test_submission_evaluation_is_read_only_for_price_baseline(self) -> None:
+        monitor = self.create_monitor()
+        now = datetime.now(timezone.utc)
+        first = MarketSnapshot(
+            symbol="BTCUSDT", timestamp=now, last_trade_price=Decimal("50000")
+        )
+        second = MarketSnapshot(
+            symbol="BTCUSDT", timestamp=now, last_trade_price=Decimal("50500")
+        )
+
+        assert monitor.observe_snapshot(first, now_utc=now) is True
+        assert monitor._last_price == Decimal("50000")
+
+        allowed, reason = monitor.evaluate_submission(
+            second, current_balance=Decimal("10000"), now_utc=now
+        )
+        assert allowed is True
+        assert reason is None
+        assert monitor._last_price == Decimal("50000")
+
+        assert monitor.observe_snapshot(second, now_utc=now) is True
+        assert monitor._last_price == Decimal("50500")
+        # Reusing the same snapshot ID must not advance the baseline again.
+        assert monitor.observe_snapshot(second, now_utc=now) is True
+        assert monitor._last_price == Decimal("50500")
+
+    def test_zero_equity_is_not_replaced_by_balance(self) -> None:
+        monitor = self.create_monitor()
+        assert monitor.check_daily_loss(
+            Decimal("10000"), current_equity=Decimal("0"),
+            now_utc=monitor.clock.now(),
+        ) is True
+
+
 class TestLiveSafetyMonitorSpread:
     """Test max_spread_pct enforcement."""
 
