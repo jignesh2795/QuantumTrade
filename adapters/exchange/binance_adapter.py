@@ -293,8 +293,11 @@ class BinanceAdapter(ExchangeAdapter):
         quantity = balance.total
 
         if quantity == Decimal("0"):
-            return ExchangePosition(symbol=symbol, quantity=Decimal("0"),
-                                    average_entry_price=Decimal("0"), unrealized_pnl=Decimal("0"))
+            return ExchangePosition(
+                symbol=symbol, quantity=Decimal("0"),
+                average_entry_price=Decimal("0"), unrealized_pnl=Decimal("0"),
+                free_quantity=balance.free,
+            )
 
         try:
             ticker = self._get_public("/api/v3/ticker/price", {"symbol": symbol})
@@ -302,8 +305,11 @@ class BinanceAdapter(ExchangeAdapter):
         except Exception:
             current_price = Decimal("0")
 
-        return ExchangePosition(symbol=symbol, quantity=quantity,
-                                average_entry_price=current_price, unrealized_pnl=Decimal("0"))
+        return ExchangePosition(
+            symbol=symbol, quantity=quantity,
+            average_entry_price=current_price, unrealized_pnl=Decimal("0"),
+            free_quantity=balance.free,
+        )
 
     # ─── HTTP Layer ───────────────────────────────────────────────────────────
 
