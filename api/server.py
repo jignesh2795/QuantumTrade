@@ -54,6 +54,19 @@ class ApiServer:
             raise ValueError(
                 f"API/service symbol mismatch: config={config.symbol!r}, service={self.service.symbol!r}"
             )
+        if config.max_snapshot_age_seconds is not None or config.max_future_clock_skew_seconds is not None:
+            self.service.configure_snapshot_policy(
+                max_snapshot_age_seconds=(
+                    config.max_snapshot_age_seconds
+                    if config.max_snapshot_age_seconds is not None
+                    else self.service.max_snapshot_age_seconds
+                ),
+                max_future_clock_skew_seconds=(
+                    config.max_future_clock_skew_seconds
+                    if config.max_future_clock_skew_seconds is not None
+                    else self.service.max_future_clock_skew_seconds
+                ),
+            )
         self.ctx = ApiContext(
             config=config,
             service=self.service,
@@ -91,6 +104,8 @@ class ApiServer:
             symbol=config.symbol,
             mode=config.mode,
             db_path=config.resolved_db_path(),
+            max_snapshot_age_seconds=config.max_snapshot_age_seconds,
+            max_future_clock_skew_seconds=config.max_future_clock_skew_seconds,
         )
         if config.mode == "live":
             from adapters.broker_facade import LiveBrokerAdapter
