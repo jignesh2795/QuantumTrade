@@ -620,6 +620,11 @@ class TradingEngineService:
             return False, None, decision.reason or "REJECTED"
 
         if order.state.name in ("APPROVED", "SUBMITTED"):
+            # A halt request is signaled before its caller waits for this lock.
+            # Recheck at the broker boundary so an order that has not yet crossed
+            # into the adapter cannot slip through behind an emergency request.
+            if self._halt_requested.is_set():
+                return False, None, "ERR_SAFETY_HALTED: Halt requested before broker submission"
             ex_order = self.broker.execute_order(order, snapshot)
             if ex_order and ex_order.status in ("FILLED", "PARTIALLY_FILLED"):
                 self.safety_monitor.record_trade(self.clock.now())
