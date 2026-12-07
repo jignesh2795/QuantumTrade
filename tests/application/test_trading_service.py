@@ -16,8 +16,18 @@ from core.position.position import Position
 from core.strategy.strategy import Strategy
 from core.time.clock import SimulatedClock
 from core.risk.trailing_stop import TrailingStopManager
-from adapters.broker_facade import PaperBrokerAdapter
+from adapters.broker_facade import LiveBrokerAdapter, PaperBrokerAdapter
 from application.trading_service import TradingEngineService
+
+
+class NoNetworkLiveAdapter:
+    """Minimal live-adapter connection surface for service gate tests."""
+
+    def connect(self):
+        return True
+
+    def disconnect(self):
+        return None
 
 
 class MockStrategy(Strategy):
@@ -366,6 +376,9 @@ class TestTradingEngineService:
             max_snapshot_age_seconds=Decimal("31536000"),
             max_future_clock_skew_seconds=Decimal("5"),
         )
+        service.set_broker(
+            LiveBrokerAdapter(NoNetworkLiveAdapter(), service.event_bus, service.clock)
+        )
         service.mark_reconciliation_ready(True)
         service.arm_live()
         service.start()
@@ -391,6 +404,9 @@ class TestTradingEngineService:
             initial_positions={"BTCUSDT": managed_position},
             max_snapshot_age_seconds=Decimal("31536000"),
             max_future_clock_skew_seconds=Decimal("5"),
+        )
+        service.set_broker(
+            LiveBrokerAdapter(NoNetworkLiveAdapter(), service.event_bus, service.clock)
         )
         service.mark_reconciliation_ready(True)
         service.arm_live()
