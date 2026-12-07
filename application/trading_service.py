@@ -138,7 +138,7 @@ class TradingEngineService:
         self._submission_lock = threading.RLock()
         self._halt_requested = threading.Event()
         self._daily_baseline_initialized = self._restore_daily_risk_baseline()
-        self._safety_price_baseline_initialized = self._restore_safety_price_baseline()
+        self._restore_safety_price_baseline()
         self._live_armed = False
         self._reconciliation_ready = self.mode == "paper"
         # Unknown after restart until reconciliation supplies authoritative free
@@ -185,7 +185,8 @@ class TradingEngineService:
 
     def _restore_safety_price_baseline(self) -> bool:
         """Restore the newest accepted price observation for this service symbol."""
-        latest = self.state_store.get_latest_event_by_type("SafetyPriceBaselineSet")
+        event_type = f"SafetyPriceBaselineSet:{self.symbol.strip().upper()}"
+        latest = self.state_store.get_latest_event_by_type(event_type)
         if latest is None:
             return False
         raw_metadata = latest.get("metadata", "{}")
@@ -209,7 +210,7 @@ class TradingEngineService:
     def _persist_safety_price_baseline(self, snapshot: MarketSnapshot, now_utc) -> None:
         """Append one idempotent event for each accepted snapshot observation."""
         self.state_store.log_event(
-            "SafetyPriceBaselineSet",
+            f"SafetyPriceBaselineSet:{snapshot.symbol.strip().upper()}",
             {
                 "symbol": snapshot.symbol.strip().upper(),
                 "price": str(snapshot.last_trade_price),
@@ -423,7 +424,6 @@ class TradingEngineService:
             )
             if safe:
                 self._persist_safety_price_baseline(snapshot, now)
-                self._safety_price_baseline_initialized = True
         except Exception as exc:
             return GateDecision(False, "ERR_PERSISTENCE_FAILED", str(exc))
         if not safe:
