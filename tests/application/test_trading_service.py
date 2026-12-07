@@ -4,13 +4,17 @@ test_trading_service.py — Unit tests for TradingEngineService and TrailingStop
 
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone
+import json
+import tempfile
 import threading
+from pathlib import Path
 
 from core.contracts.market_snapshot import MarketSnapshot
 from core.contracts.strategy_result import StrategyResult
 from core.contracts.trade_intent import TradeIntent
 from core.position.position import Position
 from core.strategy.strategy import Strategy
+from core.time.clock import SimulatedClock
 from core.risk.trailing_stop import TrailingStopManager
 from adapters.broker_facade import PaperBrokerAdapter
 from application.trading_service import TradingEngineService
@@ -124,6 +128,63 @@ class TestTradingEngineService:
             service._submission_lock.release()
         finally:
             service._submission_lock.release()
+
+    def test_daily_risk_baseline_survives_utc_rollover_and_process_restart(self):
+        start = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+        clock = SimulatedClock(start)
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "daily-baseline.db")
+            first = TradingEngineService(
+                symbol="BTCUSDT", initial_balance=Decimal("100"),
+                mode="paper", db_path=db_path, clock=clock,
+                max_snapshot_age_seconds=Decimal("31536000"),
+                max_future_clock_skew_seconds=Decimal("5"),
+            )
+            first.start()
+            day_one_snapshot = MarketSnapshot(
+                symbol="BTCUSDT", timestamp=clock.now(),
+                last_trade_price=Decimal("50000"),
+            )
+            first_gate = first.evaluate_snapshot_gate(day_one_snapshot)
+            assert first_gate.allowed is True
+            assert first.safety_monitor.daily_starting_balance == Decimal("100")
+
+            clock.advance(timedelta(days=1))
+            day_two_snapshot = MarketSnapshot(
+                symbol="BTCUSDT", timestamp=clock.now(),
+                last_trade_price=Decimal("50000"),
+            )
+            rollover_gate = first.evaluate_snapshot_gate(day_two_snapshot)
+            assert rollover_gate.allowed is True
+            latest = first.state_store.get_latest_event_by_type("DailyRiskBaselineSet")
+            assert latest is not None
+            baseline = json.loads(latest["metadata"])
+            assert baseline["utc_date"] == "2026-12-08"
+            assert baseline["equity"] == "100"
+            first.stop()
+            first.state_store.close()
+
+            # Simulate a restart where the constructor's supplied balance is
+            # lower than the persisted daily start. It must not reset the loss
+            # reference to this new constructor value.
+            restarted = TradingEngineService(
+                symbol="BTCUSDT", initial_balance=Decimal("50"),
+                mode="paper", db_path=db_path, clock=clock,
+                max_snapshot_age_seconds=Decimal("31536000"),
+                max_future_clock_skew_seconds=Decimal("5"),
+            )
+            assert restarted.safety_monitor.daily_starting_balance == Decimal("100")
+            restarted.start()
+            after_restart_snapshot = MarketSnapshot(
+                symbol="BTCUSDT", timestamp=clock.now(),
+                last_trade_price=Decimal("50000"),
+            )
+            gate = restarted.evaluate_snapshot_gate(after_restart_snapshot)
+            assert gate.allowed is False
+            assert gate.code == "ERR_DAILY_LOSS_LIMIT"
+            assert restarted.is_halted is True
+            restarted.stop()
+            restarted.state_store.close()
 
     def test_persisted_halt_blocks_submit_and_restart_until_acknowledged(self):
         service = TradingEngineService(
