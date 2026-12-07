@@ -138,6 +138,7 @@ class TradingEngineService:
         self._submission_lock = threading.RLock()
         self._halt_requested = threading.Event()
         self._daily_baseline_initialized = self._restore_daily_risk_baseline()
+        self._safety_price_baseline_initialized = self._restore_safety_price_baseline()
         self._live_armed = False
         self._reconciliation_ready = self.mode == "paper"
         # Unknown after restart until reconciliation supplies authoritative free
@@ -181,6 +182,46 @@ class TradingEngineService:
             raise RuntimeError(
                 "Cannot safely restore persisted daily risk baseline"
             ) from exc
+
+    def _restore_safety_price_baseline(self) -> bool:
+        """Restore the newest accepted price observation for this service symbol."""
+        latest = self.state_store.get_latest_event_by_type("SafetyPriceBaselineSet")
+        if latest is None:
+            return False
+        raw_metadata = latest.get("metadata", "{}")
+        try:
+            metadata = (
+                json.loads(raw_metadata) if isinstance(raw_metadata, str)
+                else dict(raw_metadata)
+            )
+            if str(metadata["symbol"]).strip().upper() != self.symbol.strip().upper():
+                return False
+            price = Decimal(str(metadata["price"]))
+            snapshot_id = str(metadata["snapshot_id"])
+            timestamp = datetime.fromisoformat(str(metadata["timestamp"]))
+            self.safety_monitor.restore_price_baseline(price, snapshot_id, timestamp)
+            return True
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                "Cannot safely restore persisted circuit-breaker price baseline"
+            ) from exc
+
+    def _persist_safety_price_baseline(self, snapshot: MarketSnapshot, now_utc) -> None:
+        """Append one idempotent event for each accepted snapshot observation."""
+        self.state_store.log_event(
+            "SafetyPriceBaselineSet",
+            {
+                "symbol": snapshot.symbol.strip().upper(),
+                "price": str(snapshot.last_trade_price),
+                "snapshot_id": str(snapshot.snapshot_id),
+                "timestamp": snapshot.timestamp.astimezone(timezone.utc).isoformat(),
+            },
+            event_id=(
+                f"safety-price-baseline:{snapshot.symbol.strip().upper()}:"
+                f"{snapshot.snapshot_id}"
+            ),
+            timestamp=now_utc,
+        )
 
     def _persist_daily_risk_baseline(self, equity: Decimal, now_utc) -> Decimal:
         """Persist one immutable daily-start equity record per UTC date."""
@@ -380,6 +421,9 @@ class TradingEngineService:
             safe = self.safety_monitor.observe_snapshot(
                 snapshot, now_utc=now, current_equity=current_equity
             )
+            if safe:
+                self._persist_safety_price_baseline(snapshot, now)
+                self._safety_price_baseline_initialized = True
         except Exception as exc:
             return GateDecision(False, "ERR_PERSISTENCE_FAILED", str(exc))
         if not safe:
