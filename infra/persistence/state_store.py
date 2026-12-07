@@ -464,6 +464,18 @@ class StateStore:
         )
         return cur.rowcount == 1
 
+    def get_latest_event_by_type(self, event_type: str) -> dict[str, Any] | None:
+        """Fetch the newest event-log record for one event type."""
+        if not event_type or not event_type.strip():
+            raise ValueError("event_type must be non-empty")
+        with self._connect() as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT * FROM event_log WHERE event_type=? ORDER BY id DESC LIMIT 1",
+                (event_type,),
+            ).fetchone()
+        return None if row is None else dict(row)
+
     def get_event_log(self, limit: int = 100) -> list[dict[str, Any]]:
         if limit <= 0:
             raise ValueError("limit must be positive")
