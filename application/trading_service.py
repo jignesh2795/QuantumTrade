@@ -9,6 +9,7 @@ their internal domain contracts or business rules.
 This service acts as the clean entry point for CLI, REST API (v1.6), and future UI (v1.7).
 """
 
+import os
 import threading
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
@@ -51,12 +52,20 @@ class TradingEngineService:
         trailing_stop_pct: Optional[float | Decimal] = None,
         initial_wallet: Optional[Wallet] = None,
         initial_positions: Optional[Dict[str, Position]] = None,
+        max_snapshot_age_seconds: Decimal | None = None,
+        max_future_clock_skew_seconds: Decimal | None = None,
     ):
         self.symbol = symbol
         self.initial_balance = Decimal(str(initial_balance))
         self.mode = mode.lower()
         self.clock = clock or SystemClock()
         self.db_path = db_path
+        self.max_snapshot_age_seconds = self._positive_config_decimal(
+            "QT_API_MAX_SNAPSHOT_AGE_SECONDS", max_snapshot_age_seconds
+        )
+        self.max_future_clock_skew_seconds = self._positive_config_decimal(
+            "QT_API_MAX_FUTURE_CLOCK_SKEW_SECONDS", max_future_clock_skew_seconds
+        )
 
         # Core Components Initialization
         self.event_bus = EventBus()
@@ -109,6 +118,7 @@ class TradingEngineService:
         self.safety_monitor = LiveSafetyMonitor(
             config=self.safety_config,
             starting_balance=self.initial_balance,
+            clock=self.clock,
         )
         self.trailing_stop_manager = TrailingStopManager(trailing_stop_pct=trailing_stop_pct)
 
@@ -128,6 +138,10 @@ class TradingEngineService:
         self._halt_requested = threading.Event()
         self._live_armed = False
         self._reconciliation_ready = self.mode == "paper"
+        self._reconciled_free_base_quantity: Dict[str, Decimal] = {}
+        for position in (initial_positions or {}).values():
+            if position.quantity >= 0:
+                self._reconciled_free_base_quantity[position.symbol.upper()] = position.quantity
         if self.state_store.list_active_halts():
             self._halt_requested.set()
 
@@ -162,10 +176,44 @@ class TradingEngineService:
     def reconciliation_ready(self) -> bool:
         return self._reconciliation_ready
 
+    @staticmethod
+    def _positive_config_decimal(name: str, value: Decimal | None) -> Decimal | None:
+        if value is None:
+            raw = os.environ.get(name)
+            if raw is None or not raw.strip():
+                return None
+            value = Decimal(raw)
+        else:
+            value = Decimal(str(value))
+        if not value.is_finite() or value <= 0:
+            raise ValueError(f"{name} must be a positive finite Decimal")
+        return value
+
+    def configure_snapshot_policy(
+        self,
+        *,
+        max_snapshot_age_seconds: Decimal | None,
+        max_future_clock_skew_seconds: Decimal | None,
+    ) -> None:
+        with self._submission_lock:
+            self.max_snapshot_age_seconds = self._positive_config_decimal(
+                "QT_API_MAX_SNAPSHOT_AGE_SECONDS", max_snapshot_age_seconds
+            )
+            self.max_future_clock_skew_seconds = self._positive_config_decimal(
+                "QT_API_MAX_FUTURE_CLOCK_SKEW_SECONDS", max_future_clock_skew_seconds
+            )
+
     def mark_reconciliation_ready(self, ready: bool) -> None:
         """Set readiness only after an external reconciliation workflow succeeds."""
         with self._submission_lock:
             self._reconciliation_ready = bool(ready)
+
+    def set_reconciled_free_base_quantity(self, symbol: str, quantity: Decimal) -> None:
+        value = Decimal(str(quantity))
+        if not value.is_finite() or value < 0:
+            raise ValueError("reconciled free base quantity must be finite and non-negative")
+        with self._submission_lock:
+            self._reconciled_free_base_quantity[symbol.strip().upper()] = value
 
     def arm_live(self) -> None:
         """Arm this service process; API phrase/authentication remains at the edge."""
@@ -206,6 +254,144 @@ class TradingEngineService:
                     "Live account reconciliation is not confirmed", retryable=True,
                 )
         return GateDecision(True, "OK", "Lifecycle gate is open")
+
+    @staticmethod
+    def _seconds(delta) -> Decimal:
+        return (
+            Decimal(delta.days * 86400 + delta.seconds)
+            + Decimal(delta.microseconds) / Decimal("1000000")
+        )
+
+    def _current_equity(self, snapshot: MarketSnapshot) -> Decimal:
+        equity = self.wallet_manager.current_wallet.balance
+        for position in self.position_manager.all_positions().values():
+            if not position.is_closed and position.quantity > 0:
+                equity += position.quantity * snapshot.last_trade_price
+        return equity
+
+    def observe_snapshot(self, snapshot: MarketSnapshot) -> GateDecision:
+        """Record one market observation; repeated uses of its snapshot ID are idempotent."""
+        if snapshot.symbol.strip().upper() != self.symbol.strip().upper():
+            return GateDecision(False, "ERR_SYMBOL_MISMATCH", "Snapshot symbol does not match service symbol")
+        now = self.clock.now()
+        try:
+            safe = self.safety_monitor.observe_snapshot(
+                snapshot, now_utc=now, current_equity=self._current_equity(snapshot)
+            )
+        except (TypeError, ValueError) as exc:
+            return GateDecision(False, "ERR_SNAPSHOT_INVALID", str(exc))
+        if not safe:
+            self.latch_halt(
+                "circuit_breaker", source="LiveSafetyMonitor",
+                details={"symbol": snapshot.symbol, "price": str(snapshot.last_trade_price)},
+            )
+            return GateDecision(False, "ERR_CIRCUIT_BREAKER", "Price-movement circuit breaker is active")
+        return GateDecision(True, "OK", "Snapshot observed")
+
+    def evaluate_safety_gate(self, snapshot: MarketSnapshot) -> GateDecision:
+        observed = self.observe_snapshot(snapshot)
+        if not observed.allowed:
+            return observed
+        wallet = self.wallet_manager.current_wallet
+        equity = self._current_equity(snapshot)
+        safe, reason = self.safety_monitor.evaluate_submission(
+            snapshot,
+            current_balance=wallet.balance,
+            current_equity=equity,
+            now_utc=self.clock.now(),
+        )
+        if safe:
+            return GateDecision(True, "OK", "Safety checks passed")
+        if reason == "DAILY_LOSS_LIMIT":
+            self.latch_halt(
+                "daily_loss", source="LiveSafetyMonitor",
+                details={
+                    "balance": str(wallet.balance),
+                    "equity": str(equity),
+                    "daily_starting_balance": str(self.safety_monitor.daily_starting_balance),
+                    "daily_start_date": self.clock.now().date().isoformat(),
+                },
+            )
+            return GateDecision(False, "ERR_DAILY_LOSS_LIMIT", "Daily loss limit was exceeded")
+        if reason == "CIRCUIT_BREAKER":
+            self.latch_halt(
+                "circuit_breaker", source="LiveSafetyMonitor",
+                details={"symbol": snapshot.symbol, "price": str(snapshot.last_trade_price)},
+            )
+            return GateDecision(False, "ERR_CIRCUIT_BREAKER", "Price-movement circuit breaker is active")
+        mapping = {
+            "SPREAD_LIMIT": ("ERR_SPREAD_LIMIT", "Market spread exceeds configured maximum"),
+            "HOURLY_TRADE_LIMIT": ("ERR_HOURLY_TRADE_LIMIT", "Hourly trade limit reached"),
+            "INVALID_EQUITY": ("ERR_EQUITY_INVALID", "Current equity is invalid"),
+        }
+        code, message = mapping.get(reason, ("ERR_SAFETY_CHECK", "Safety check rejected submission"))
+        return GateDecision(False, code, message, retryable=reason in {"SPREAD_LIMIT", "HOURLY_TRADE_LIMIT"})
+
+    def evaluate_order_gate(
+        self, intent: TradeIntent, snapshot: MarketSnapshot
+    ) -> GateDecision:
+        lifecycle = self.evaluate_lifecycle_gate()
+        if not lifecycle.allowed:
+            return lifecycle
+
+        expected_symbol = self.symbol.strip().upper()
+        intent_symbol = intent.symbol.strip().upper()
+        snapshot_symbol = snapshot.symbol.strip().upper()
+        if intent_symbol != expected_symbol or snapshot_symbol != expected_symbol:
+            return GateDecision(
+                False, "ERR_SYMBOL_MISMATCH",
+                "Intent, snapshot, and service symbols must match",
+            )
+        if intent.side not in {"BUY", "SELL"} or intent.order_type not in {"MARKET", "LIMIT"}:
+            return GateDecision(False, "ERR_INTENT_INVALID", "Unsupported order side or type")
+        quantity = Decimal(str(intent.quantity))
+        if not quantity.is_finite() or quantity <= 0:
+            return GateDecision(False, "ERR_INTENT_INVALID", "Order quantity must be finite and positive")
+        if intent.order_type == "LIMIT":
+            if intent.price is None or not Decimal(str(intent.price)).is_finite() or intent.price <= 0:
+                return GateDecision(False, "ERR_INTENT_INVALID", "LIMIT order requires a finite positive price")
+        elif intent.price is not None:
+            return GateDecision(False, "ERR_INTENT_INVALID", "MARKET order cannot specify a price")
+
+        max_age = self.max_snapshot_age_seconds
+        max_future = self.max_future_clock_skew_seconds
+        if max_age is None or max_future is None:
+            return GateDecision(
+                False, "ERR_SNAPSHOT_POLICY_MISSING",
+                "Explicit positive snapshot-age and future-clock-skew limits are required",
+            )
+        if not max_age.is_finite() or max_age <= 0 or not max_future.is_finite() or max_future <= 0:
+            return GateDecision(False, "ERR_SNAPSHOT_POLICY_INVALID", "Snapshot time limits must be positive")
+        now = self.clock.now()
+        try:
+            self.safety_monitor._validate_utc(snapshot.timestamp, "snapshot.timestamp")
+            self.safety_monitor._validate_utc(now, "clock.now()")
+        except ValueError as exc:
+            return GateDecision(False, "ERR_SNAPSHOT_INVALID", str(exc))
+        age = self._seconds(now - snapshot.timestamp)
+        if age > max_age:
+            return GateDecision(False, "ERR_SNAPSHOT_STALE", "Market snapshot is older than the configured maximum")
+        if age < -max_future:
+            return GateDecision(False, "ERR_SNAPSHOT_FUTURE", "Market snapshot is too far in the future")
+
+        if intent.side == "SELL":
+            position = self.position_manager.all_positions().get(expected_symbol)
+            if position is None or position.is_closed or position.quantity <= 0:
+                return GateDecision(False, "ERR_SELL_NO_INVENTORY", "SELL requires a positive managed spot position")
+            if quantity > position.quantity:
+                return GateDecision(False, "ERR_SELL_EXCEEDS_POSITION", "SELL quantity exceeds managed position")
+            if self.mode == "live":
+                free_base = self._reconciled_free_base_quantity.get(expected_symbol)
+                if free_base is None:
+                    return GateDecision(
+                        False, "ERR_RECONCILIATION_REQUIRED",
+                        "Reconciled free base-asset inventory is unknown",
+                        retryable=True,
+                    )
+                if quantity > free_base:
+                    return GateDecision(False, "ERR_SELL_EXCEEDS_FREE_BASE", "SELL exceeds reconciled free base inventory")
+
+        return self.evaluate_safety_gate(snapshot)
 
     def get_readiness(self) -> ServiceReadiness:
         active_halts = self.state_store.list_active_halts()
@@ -316,6 +502,13 @@ class TradingEngineService:
             "trailing_stop_triggered": False,
         }
 
+        safety_decision = self.evaluate_safety_gate(snapshot)
+        if not safety_decision.allowed:
+            results["blocked"] = True
+            results["block_code"] = safety_decision.code
+            results["block_reason"] = safety_decision.reason
+            return results
+
         current_positions = self.position_manager.all_positions()
         current_pos = current_positions.get(snapshot.symbol)
 
@@ -358,7 +551,7 @@ class TradingEngineService:
         with self._submission_lock:
             if not self._is_running:
                 raise RuntimeError("TradingEngineService is not running. Call start() first.")
-            decision = self.evaluate_lifecycle_gate()
+            decision = self.evaluate_order_gate(intent, snapshot)
             if not decision.allowed:
                 return False, None, f"{decision.code}: {decision.reason}"
             return self._submit_intent_locked(intent, snapshot)
@@ -395,8 +588,17 @@ class TradingEngineService:
         if order.state.name in ("APPROVED", "SUBMITTED"):
             ex_order = self.broker.execute_order(order, snapshot)
             if ex_order and ex_order.status in ("FILLED", "PARTIALLY_FILLED"):
-                self.safety_monitor.record_trade()
+                self.safety_monitor.record_trade(self.clock.now())
                 self._trade_count += 1
+                if self.mode == "live":
+                    filled_quantity = getattr(ex_order, "filled_quantity", Decimal("0"))
+                    current_free = self._reconciled_free_base_quantity.get(intent.symbol.upper(), Decimal("0"))
+                    if intent.side == "BUY":
+                        self._reconciled_free_base_quantity[intent.symbol.upper()] = current_free + filled_quantity
+                    else:
+                        self._reconciled_free_base_quantity[intent.symbol.upper()] = max(
+                            Decimal("0"), current_free - filled_quantity
+                        )
                 if intent.side == "BUY":
                     self.trailing_stop_manager.update_peak_on_buy(intent.symbol, snapshot.last_trade_price)
             return True, ex_order, None
