@@ -12,7 +12,7 @@ This service acts as the clean entry point for CLI, REST API (v1.6), and future 
 import json
 import os
 import threading
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
 from core.contracts.market_snapshot import MarketSnapshot
@@ -234,9 +234,15 @@ class TradingEngineService:
             raw = os.environ.get(name)
             if raw is None or not raw.strip():
                 return None
-            value = Decimal(raw)
+            try:
+                value = Decimal(raw)
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise ValueError(f"{name} must be a positive finite Decimal") from exc
         else:
-            value = Decimal(str(value))
+            try:
+                value = Decimal(str(value))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise ValueError(f"{name} must be a positive finite Decimal") from exc
         if not value.is_finite() or value <= 0:
             raise ValueError(f"{name} must be a positive finite Decimal")
         return value
@@ -410,6 +416,15 @@ class TradingEngineService:
                     False, "ERR_SNAPSHOT_INVALID",
                     f"Snapshot {field_name} must be finite and positive",
                 )
+        if (
+            snapshot.bid_price is not None
+            and snapshot.ask_price is not None
+            and snapshot.bid_price > snapshot.ask_price
+        ):
+            return GateDecision(
+                False, "ERR_SNAPSHOT_INVALID",
+                "Snapshot bid price exceeds ask price",
+            )
         age = self._seconds(now - snapshot.timestamp)
         if age > max_age:
             return GateDecision(
