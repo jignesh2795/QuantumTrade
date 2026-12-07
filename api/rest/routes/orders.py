@@ -140,7 +140,7 @@ def handle_order_submit(ctx: ApiContext, body: Dict[str, Any]):
         )
 
     # ── 5. Live-mode arm gate (plan K.4) ─────────────────────────────────
-    if ctx.config.mode == "live" and not service.reconciliation_ready:
+    if ctx.config.mode == "live" and not ctx.service.reconciliation_ready:
         raise ApiError(
             409, "ERR_RECONCILIATION_REQUIRED",
             "Live account startup reconciliation has not been confirmed",
