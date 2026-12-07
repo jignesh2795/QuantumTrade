@@ -12,6 +12,7 @@ This service acts as the clean entry point for CLI, REST API (v1.6), and future 
 import json
 import os
 import threading
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
