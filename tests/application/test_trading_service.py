@@ -294,6 +294,57 @@ class TestTradingEngineService:
         assert service.get_positions() == {}
         service.stop()
 
+    def test_live_sell_cannot_exceed_reconciled_free_base(self):
+        managed_position = Position(
+            symbol="BTCUSDT", quantity=Decimal("0.010"), avg_price=Decimal("50000")
+        )
+        service = TradingEngineService(
+            symbol="BTCUSDT", initial_balance=Decimal("1000.0"),
+            mode="live", db_path=":memory:",
+            initial_positions={"BTCUSDT": managed_position},
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
+        )
+        service.mark_reconciliation_ready(True)
+        service.arm_live()
+        service.start()
+        service.set_reconciled_free_base_quantity("BTCUSDT", Decimal("0.003"))
+        intent = TradeIntent(
+            symbol="BTCUSDT", side="SELL", order_type="MARKET",
+            quantity=Decimal("0.005"), strategy_id="free-base-test",
+        )
+
+        decision = service.evaluate_order_gate(intent, self._market_snapshot())
+
+        assert decision.allowed is False
+        assert decision.code == "ERR_SELL_EXCEEDS_FREE_BASE"
+        service.stop()
+
+    def test_live_sell_fails_closed_when_free_base_is_unknown_after_restart(self):
+        managed_position = Position(
+            symbol="BTCUSDT", quantity=Decimal("0.010"), avg_price=Decimal("50000")
+        )
+        service = TradingEngineService(
+            symbol="BTCUSDT", initial_balance=Decimal("1000.0"),
+            mode="live", db_path=":memory:",
+            initial_positions={"BTCUSDT": managed_position},
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
+        )
+        service.mark_reconciliation_ready(True)
+        service.arm_live()
+        service.start()
+        intent = TradeIntent(
+            symbol="BTCUSDT", side="SELL", order_type="MARKET",
+            quantity=Decimal("0.005"), strategy_id="unknown-free-base-test",
+        )
+
+        decision = service.evaluate_order_gate(intent, self._market_snapshot())
+
+        assert decision.allowed is False
+        assert decision.code == "ERR_RECONCILIATION_REQUIRED"
+        service.stop()
+
     def test_sell_cannot_exceed_managed_position(self):
         service = TradingEngineService(
             symbol="BTCUSDT", initial_balance=Decimal("100.0"),
