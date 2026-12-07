@@ -78,6 +78,7 @@ class RecordingExchangeAdapter:
     def __init__(self):
         self.submitted_orders = []
         self.price = Decimal("1000.0")
+        self.base_free = Decimal("0")
         self._connected = False
 
     def connect(self) -> bool:
@@ -96,6 +97,10 @@ class RecordingExchangeAdapter:
 
     def submit_order(self, order) -> ExchangeOrder:
         self.submitted_orders.append(order)
+        if order.side == "BUY":
+            self.base_free += order.quantity
+        elif order.side == "SELL":
+            self.base_free -= order.quantity
         return ExchangeOrder(
             exchange_order_id=f"STUB-{len(self.submitted_orders)}",
             symbol=order.symbol,
@@ -119,8 +124,10 @@ class RecordingExchangeAdapter:
 
     def get_position(self, symbol: str) -> ExchangePosition:
         return ExchangePosition(
-            symbol=symbol, quantity=Decimal("0"),
-            average_entry_price=Decimal("0"), unrealized_pnl=Decimal("0"),
+            symbol=symbol, quantity=self.base_free,
+            average_entry_price=self.price if self.base_free > 0 else Decimal("0"),
+            unrealized_pnl=Decimal("0"),
+            free_quantity=self.base_free,
         )
 
 
