@@ -89,6 +89,8 @@ class TestTradingEngineService:
             initial_balance=Decimal("100.0"),
             mode="paper",
             db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         )
         assert service.symbol == "BTCUSDT"
         assert service.get_wallet().balance == Decimal("100.0")
@@ -100,6 +102,8 @@ class TestTradingEngineService:
             initial_balance=Decimal("100.0"),
             mode="paper",
             db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         )
         service.start()
         assert service.is_running
@@ -110,6 +114,8 @@ class TestTradingEngineService:
         service = TradingEngineService(
             symbol="BTCUSDT", initial_balance=Decimal("100.0"),
             mode="paper", db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         )
         assert service._submission_lock.acquire(blocking=False)
         try:
@@ -122,6 +128,8 @@ class TestTradingEngineService:
         service = TradingEngineService(
             symbol="BTCUSDT", initial_balance=Decimal("100.0"),
             mode="paper", db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         )
         service.start()
         service.latch_halt("test_halt", source="unit_test")
@@ -145,6 +153,8 @@ class TestTradingEngineService:
             initial_balance=Decimal("100.0"),
             mode="paper",
             db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         )
         service.attach_strategy(MockStrategy())
         service.start()
@@ -168,6 +178,8 @@ class TestTradingEngineService:
             initial_balance=Decimal("50.0"),
             mode="paper",
             db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         )
         status = service.get_status()
         assert status["symbol"] == "BTCUSDT"
@@ -181,6 +193,8 @@ class TestTradingEngineService:
             initial_balance=Decimal("100.0"),
             mode="paper",
             db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         )
         intent = TradeIntent(
             symbol="BTCUSDT",
@@ -219,6 +233,8 @@ class TestTradingEngineService:
             initial_balance=Decimal("100.0"),
             mode="paper",
             db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         )
         buy_intent = TradeIntent(
             symbol="BTCUSDT",
