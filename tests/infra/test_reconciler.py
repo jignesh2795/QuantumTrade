@@ -21,11 +21,15 @@ from infra.reconciler import BalanceReconciler
 class FakeExchangeAdapter(ExchangeAdapter):
     """Deterministic exchange stub for reconciliation tests."""
 
-    def __init__(self, balance: Decimal = Decimal("1000"),
-                 position_qty: Decimal = Decimal("0"),
-                 fail_fetch: bool = False):
+    def __init__(
+        self, balance: Decimal = Decimal("1000"),
+        position_qty: Decimal = Decimal("0"),
+        free_base_quantity: Decimal | None = None,
+        fail_fetch: bool = False,
+    ):
         self._balance = balance
         self._position_qty = position_qty
+        self._free_base_quantity = free_base_quantity
         self._fail_fetch = fail_fetch
 
     def get_balance(self, asset: str) -> ExchangeBalance:
@@ -41,6 +45,7 @@ class FakeExchangeAdapter(ExchangeAdapter):
             quantity=self._position_qty,
             average_entry_price=Decimal("50000"),
             unrealized_pnl=Decimal("0"),
+            free_quantity=self._free_base_quantity,
         )
 
     # Unused by the reconciler — required by the abstract interface
@@ -123,6 +128,22 @@ class TestBalanceReconciler:
         assert result.ok is True
         assert result.position_match is False
         assert result.corrected_positions["BTCUSDT"].quantity == Decimal("0.05")
+
+    def test_reconciled_free_base_quantity_is_carried_forward(self) -> None:
+        store = self._store_with(Wallet(balance=Decimal("1000")), {})
+        reconciler = BalanceReconciler(
+            FakeExchangeAdapter(
+                balance=Decimal("1000"),
+                position_qty=Decimal("0.5"),
+                free_base_quantity=Decimal("0.3"),
+            ),
+            store,
+        )
+
+        result = reconciler.reconcile(auto_correct=True)
+
+        assert result.ok is True
+        assert result.free_base_quantity == Decimal("0.3")
 
     def test_fetch_failure_refuses_to_start(self) -> None:
         store = self._store_with(Wallet(balance=Decimal("1000")), {})
