@@ -140,7 +140,14 @@ def handle_order_submit(ctx: ApiContext, body: Dict[str, Any]):
         )
 
     # ── 5. Live-mode arm gate (plan K.4) ─────────────────────────────────
-    if ctx.config.mode == "live" and not ctx.arm.is_armed:
+    if ctx.config.mode == "live" and not service.reconciliation_ready:
+        raise ApiError(
+            409, "ERR_RECONCILIATION_REQUIRED",
+            "Live account startup reconciliation has not been confirmed",
+        )
+    if ctx.config.mode == "live" and (
+        not ctx.arm.is_armed or not service.is_live_armed
+    ):
         raise ApiError(
             403, "ERR_UNARMED",
             "Live-mode order submission requires prior arming "
