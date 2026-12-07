@@ -120,6 +120,8 @@ def _paper_server(adapter=None, poll_interval=0.05, initial_balance=Decimal("14.
         ApiConfig(
             port=0, token="test-token", mode="paper", symbol=SYMBOL,
             db_path=db_path, poll_interval_seconds=poll_interval,
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         ),
         service=service,
         market_adapter=adapter or RepeatingAdapter(),
@@ -154,6 +156,8 @@ def _live_server():
         ApiConfig(
             port=0, token="test-token", mode="live", symbol=SYMBOL,
             db_path=db_path, poll_interval_seconds=0.05,
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         ),
         service=service,
         market_adapter=adapter,
