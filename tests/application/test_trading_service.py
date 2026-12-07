@@ -170,6 +170,47 @@ class TestTradingEngineService:
         finally:
             service._submission_lock.release()
 
+    def test_circuit_breaker_price_baseline_survives_process_restart(self):
+        clock = SimulatedClock(datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc))
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "price-baseline.db")
+            first = TradingEngineService(
+                symbol="BTCUSDT", initial_balance=Decimal("100"),
+                mode="paper", db_path=db_path, clock=clock,
+                max_snapshot_age_seconds=Decimal("31536000"),
+                max_future_clock_skew_seconds=Decimal("5"),
+            )
+            first.start()
+            first_snapshot = MarketSnapshot(
+                symbol="BTCUSDT", timestamp=clock.now(),
+                last_trade_price=Decimal("50000"),
+            )
+            decision = first.evaluate_snapshot_gate(first_snapshot)
+            assert decision.allowed is True
+            first.stop()
+            first.state_store.close()
+
+            restarted = TradingEngineService(
+                symbol="BTCUSDT", initial_balance=Decimal("100"),
+                mode="paper", db_path=db_path, clock=clock,
+                max_snapshot_age_seconds=Decimal("31536000"),
+                max_future_clock_skew_seconds=Decimal("5"),
+            )
+            assert restarted.safety_monitor._last_price == Decimal("50000")
+            restarted.start()
+            moved_snapshot = MarketSnapshot(
+                symbol="BTCUSDT", timestamp=clock.now(),
+                last_trade_price=Decimal("60000"),
+            )
+
+            moved = restarted.evaluate_snapshot_gate(moved_snapshot)
+
+            assert moved.allowed is False
+            assert moved.code == "ERR_CIRCUIT_BREAKER"
+            assert restarted.is_halted is True
+            restarted.stop()
+            restarted.state_store.close()
+
     def test_daily_risk_baseline_survives_utc_rollover_and_process_restart(self):
         start = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
         clock = SimulatedClock(start)
