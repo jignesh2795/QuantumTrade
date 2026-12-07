@@ -69,6 +69,7 @@ class ReconciliationResult:
     report:               str
     corrected_wallet:     Optional[Wallet] = None
     corrected_positions:  Optional[dict[str, Position]] = None
+    free_base_quantity: Optional[Decimal] = None
 
 
 class BalanceReconciler:
@@ -214,6 +215,7 @@ class BalanceReconciler:
             report="\n".join(lines),
             corrected_wallet=corrected_wallet,
             corrected_positions=corrected_positions,
+            free_base_quantity=ex_position.free_quantity,
         )
 
     @staticmethod
