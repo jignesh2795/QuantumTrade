@@ -296,6 +296,30 @@ class TestExchangePosition:
         assert not position.is_short
         assert position.is_flat
     
+    def test_free_quantity_is_preserved_for_reduce_only_checks(self):
+        position = ExchangePosition(
+            symbol="BTCUSDT",
+            quantity=Decimal("0.5"),
+            average_entry_price=Decimal("50000"),
+            unrealized_pnl=Decimal("0"),
+            free_quantity=Decimal("0.3"),
+        )
+        assert position.free_quantity == Decimal("0.3")
+
+    def test_free_quantity_must_be_non_negative_and_not_exceed_total(self):
+        with pytest.raises(ValueError, match="finite and non-negative"):
+            ExchangePosition(
+                symbol="BTCUSDT", quantity=Decimal("0.5"),
+                average_entry_price=Decimal("50000"),
+                unrealized_pnl=Decimal("0"), free_quantity=Decimal("-0.1"),
+            )
+        with pytest.raises(ValueError, match="cannot exceed total"):
+            ExchangePosition(
+                symbol="BTCUSDT", quantity=Decimal("0.5"),
+                average_entry_price=Decimal("50000"),
+                unrealized_pnl=Decimal("0"), free_quantity=Decimal("0.6"),
+            )
+
     def test_unrealized_pnl(self):
         """Test unrealized PnL tracking."""
         position = ExchangePosition(
