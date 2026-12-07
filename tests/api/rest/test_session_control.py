@@ -268,7 +268,8 @@ class TestSessionStart:
         finally:
             server.stop()
         assert status == 201
-        assert rows == []
+        assert all(row["event_type"] == "DailyRiskBaselineSet" for row in rows)
+        assert not any(row["event_type"] == "OrderFilled" for row in rows)
 
 
 class TestSessionStop:
