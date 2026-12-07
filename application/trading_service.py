@@ -9,6 +9,7 @@ their internal domain contracts or business rules.
 This service acts as the clean entry point for CLI, REST API (v1.6), and future UI (v1.7).
 """
 
+import json
 import os
 import threading
 from decimal import Decimal
@@ -136,6 +137,7 @@ class TradingEngineService:
         # A halt flag is raised before waiting for this lock to drain in-flight work.
         self._submission_lock = threading.RLock()
         self._halt_requested = threading.Event()
+        self._daily_baseline_initialized = self._restore_daily_risk_baseline()
         self._live_armed = False
         self._reconciliation_ready = self.mode == "paper"
         # Unknown after restart until reconciliation supplies authoritative free
@@ -153,6 +155,54 @@ class TradingEngineService:
         self.active_strategy: Optional[Strategy] = None
         self._is_running: bool = False
         self._trade_count: int = 0
+
+    def _restore_daily_risk_baseline(self) -> bool:
+        """Restore today's durable equity baseline, without clearing any halt."""
+        latest = self.state_store.get_latest_event_by_type("DailyRiskBaselineSet")
+        if latest is None:
+            return False
+        raw_metadata = latest.get("metadata", "{}")
+        try:
+            metadata = (
+                json.loads(raw_metadata) if isinstance(raw_metadata, str)
+                else dict(raw_metadata)
+            )
+            utc_date = str(metadata["utc_date"])
+            equity = Decimal(str(metadata["equity"]))
+            current_date = self.clock.now().date()
+            persisted_date = datetime.strptime(utc_date, "%Y-%m-%d").date()
+            if persisted_date > current_date:
+                raise ValueError("persisted daily risk baseline date is in the future")
+            if persisted_date != current_date:
+                return False
+            self.safety_monitor.restore_daily_baseline(equity, utc_date)
+            return True
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                "Cannot safely restore persisted daily risk baseline"
+            ) from exc
+
+    def _persist_daily_risk_baseline(self, equity: Decimal, now_utc) -> None:
+        """Persist one immutable daily-start equity record per UTC date."""
+        if not equity.is_finite() or equity < 0:
+            raise ValueError("daily risk baseline must be finite and non-negative")
+        utc_date = now_utc.date().isoformat()
+        inserted = self.state_store.log_event(
+            "DailyRiskBaselineSet",
+            {"utc_date": utc_date, "equity": str(equity)},
+            event_id=f"daily-risk-baseline:{utc_date}",
+            timestamp=now_utc,
+        )
+        if not inserted:
+            latest = self.state_store.get_latest_event_by_type("DailyRiskBaselineSet")
+            if latest is None:
+                raise RuntimeError("Daily risk baseline event disappeared after idempotent write")
+            raw_metadata = latest.get("metadata", "{}")
+            metadata = json.loads(raw_metadata) if isinstance(raw_metadata, str) else dict(raw_metadata)
+            if metadata.get("utc_date") != utc_date:
+                raise RuntimeError("Daily risk baseline persistence returned an unexpected date")
+            persisted_equity = Decimal(str(metadata["equity"]))
+            self.safety_monitor.restore_daily_baseline(persisted_equity, utc_date)
 
     def attach_strategy(self, strategy: Strategy) -> None:
         """Attach strategy to trading engine service."""
@@ -282,11 +332,32 @@ class TradingEngineService:
             return GateDecision(False, "ERR_SYMBOL_MISMATCH", "Snapshot symbol does not match service symbol")
         now = self.clock.now()
         try:
-            safe = self.safety_monitor.observe_snapshot(
-                snapshot, now_utc=now, current_equity=self._current_equity(snapshot)
-            )
-        except (TypeError, ValueError) as exc:
-            return GateDecision(False, "ERR_SNAPSHOT_INVALID", str(exc))
+            current_equity = self._current_equity(snapshot)
+            if not self._daily_baseline_initialized:
+                self.safety_monitor.restore_daily_baseline(
+                    current_equity, now.date().isoformat()
+                )
+                self._persist_daily_risk_baseline(current_equity, now)
+                self._daily_baseline_initialized = True
+            else:
+                previous_date = self.safety_monitor._daily_reset_time.date()
+                safe = self.safety_monitor.observe_snapshot(
+                    snapshot, now_utc=now, current_equity=current_equity
+                )
+                current_date = self.safety_monitor._daily_reset_time.date()
+                if current_date != previous_date:
+                    self._persist_daily_risk_baseline(
+                        self.safety_monitor.daily_starting_balance, now
+                    )
+        except (TypeError, ValueError, RuntimeError) as exc:
+            return GateDecision(False, "ERR_PERSISTENCE_FAILED", str(exc))
+        else:
+            if self._daily_baseline_initialized:
+                # A first-observation baseline also needs to seed the breaker
+                # observation; the normal path below handles repeated IDs.
+                safe = self.safety_monitor.observe_snapshot(
+                    snapshot, now_utc=now, current_equity=current_equity
+                )
         if not safe:
             self.latch_halt(
                 "circuit_breaker", source="LiveSafetyMonitor",
