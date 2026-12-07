@@ -769,11 +769,11 @@ class StateStore:
         return self._halt_from_row(updated)
 
     def clear(self) -> None:
-        """Clear legacy wallet/position/event projections only.
+        """Clear legacy wallet/position projections and ordinary event history.
 
-        Deliberately preserves v2 order-journal and halt records: clearing a
-        dashboard/account snapshot must never erase unresolved orders or a
-        safety latch.
+        Deliberately preserves v2 order-journal and halt records, plus the
+        DailyRiskBaselineSet event: a dashboard/account reset must never erase
+        unresolved exposure, a safety latch, or the current day's loss baseline.
         """
         with self._connect() as conn:
             conn.execute("DELETE FROM wallet")
