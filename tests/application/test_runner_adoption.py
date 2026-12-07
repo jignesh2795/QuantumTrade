@@ -275,6 +275,8 @@ class TestLiveRunnerAdoption:
             symbol=SYMBOL,
             adapter=exchange,
             notifier=notifier or RecordingNotifier(),
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         )
         session._service.start()
         return session
