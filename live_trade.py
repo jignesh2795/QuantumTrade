@@ -122,6 +122,8 @@ class LiveTradingSession:
         notifier:       TelegramNotifier,
         poll_interval:  float = POLL_INTERVAL,
         testnet:        bool = True,
+        max_snapshot_age_seconds: Decimal | None = None,
+        max_future_clock_skew_seconds: Decimal | None = None,
     ) -> None:
         self.symbol        = symbol
         self._adapter      = adapter
@@ -157,6 +159,8 @@ class LiveTradingSession:
             db_path=str(LIVE_DB_PATH),
             initial_wallet=real_wallet,
             initial_positions=real_positions,
+            max_snapshot_age_seconds=max_snapshot_age_seconds,
+            max_future_clock_skew_seconds=max_future_clock_skew_seconds,
         )
         self._service.attach_strategy(strategy)
         self._service.set_broker(
