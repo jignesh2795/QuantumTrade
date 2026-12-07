@@ -7,6 +7,7 @@ Live mode REQUIRES QT_API_TOKEN.
 
 import os
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Mapping, Optional
 
@@ -32,6 +33,8 @@ class ApiConfig:
     ws_heartbeat_seconds: float = 30.0
     ws_max_queue: int = 200
     log_requests: bool = False
+    max_snapshot_age_seconds: Decimal | None = None
+    max_future_clock_skew_seconds: Decimal | None = None
 
     def resolved_db_path(self) -> str:
         """Per-mode default when db_path is not configured."""
@@ -81,6 +84,21 @@ class ApiConfig:
         if not (10 <= max_queue <= 10000):
             raise ValueError(f"QT_API_WS_MAX_QUEUE out of range: {max_queue}")
 
+        def _positive_decimal_optional(key: str) -> Decimal | None:
+            raw = env.get(key)
+            if raw is None or not raw.strip():
+                return None
+            try:
+                value = Decimal(raw)
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise ValueError(f"{key} must be a positive finite Decimal") from exc
+            if not value.is_finite() or value <= 0:
+                raise ValueError(f"{key} must be a positive finite Decimal")
+            return value
+
+        max_snapshot_age = _positive_decimal_optional("QT_API_MAX_SNAPSHOT_AGE_SECONDS")
+        max_future_skew = _positive_decimal_optional("QT_API_MAX_FUTURE_CLOCK_SKEW_SECONDS")
+
         return cls(
             host=_get("QT_API_HOST", "127.0.0.1"),
             port=port,
@@ -93,4 +111,6 @@ class ApiConfig:
             ws_heartbeat_seconds=heartbeat,
             ws_max_queue=max_queue,
             log_requests=_get("QT_API_LOG_REQUESTS", "0") in ("1", "true", "yes"),
+            max_snapshot_age_seconds=max_snapshot_age,
+            max_future_clock_skew_seconds=max_future_skew,
         )
