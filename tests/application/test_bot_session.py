@@ -224,6 +224,8 @@ def make_session(strategy, mode="paper", trailing_stop_pct=None, adapter=None,
         mode=mode,
         db_path=str(db_path),
         trailing_stop_pct=trailing_stop_pct,
+        max_snapshot_age_seconds=Decimal("31536000"),
+        max_future_clock_skew_seconds=Decimal("5"),
     )
     if exchange is not None:
         service.set_broker(LiveBrokerAdapter(exchange, service.event_bus, service.clock))
