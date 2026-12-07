@@ -4,6 +4,7 @@ test_trading_service.py — Unit tests for TradingEngineService and TrailingStop
 
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone
+import threading
 
 from core.contracts.market_snapshot import MarketSnapshot
 from core.contracts.strategy_result import StrategyResult
@@ -157,6 +158,58 @@ class TestTradingEngineService:
             bid_price=price - Decimal("1"),
             ask_price=price + Decimal("1"),
         )
+
+    def test_halt_request_blocks_submission_at_broker_boundary(self):
+        service = TradingEngineService(
+            symbol="BTCUSDT", initial_balance=Decimal("100.0"),
+            mode="paper", db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
+        )
+        service.start()
+        process_entered = threading.Event()
+        release_process = threading.Event()
+        broker_calls = []
+        submit_results = []
+        original_process = service.order_manager.process_intent
+
+        def blocking_process(*args, **kwargs):
+            order = original_process(*args, **kwargs)
+            process_entered.set()
+            assert release_process.wait(timeout=5)
+            return order
+
+        service.order_manager.process_intent = blocking_process
+        service.broker.execute_order = lambda order, snapshot: broker_calls.append(order)
+        intent = TradeIntent(
+            symbol="BTCUSDT", side="BUY", order_type="MARKET",
+            quantity=Decimal("0.001"), strategy_id="halt-race",
+        )
+        snapshot = self._market_snapshot()
+
+        submit_thread = threading.Thread(
+            target=lambda: submit_results.append(service.submit_intent(intent, snapshot))
+        )
+        submit_thread.start()
+        assert process_entered.wait(timeout=5)
+
+        halt_thread = threading.Thread(
+            target=lambda: service.latch_halt("race_halt", source="concurrency_test")
+        )
+        halt_thread.start()
+        assert service._halt_requested.wait(timeout=5)
+        release_process.set()
+        submit_thread.join(timeout=5)
+        halt_thread.join(timeout=5)
+
+        assert not submit_thread.is_alive()
+        assert not halt_thread.is_alive()
+        assert len(submit_results) == 1
+        assert submit_results[0][0] is False
+        assert "ERR_SAFETY_HALTED" in (submit_results[0][2] or "")
+        assert broker_calls == []
+        assert service.is_halted is True
+        assert service.is_running is False
 
     def test_missing_snapshot_policy_fails_closed_before_order_mutation(self):
         service = TradingEngineService(
