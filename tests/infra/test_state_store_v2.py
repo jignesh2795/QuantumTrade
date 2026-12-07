@@ -572,6 +572,15 @@ class TestHaltStateV2:
                 {"utc_date": "2026-12-07", "equity": "100"},
                 event_id="daily-risk-baseline:2026-12-07",
             )
+            store.log_event(
+                "SafetyPriceBaselineSet:BTCUSDT",
+                {
+                    "symbol": "BTCUSDT", "price": "50000",
+                    "snapshot_id": "00000000-0000-0000-0000-000000000001",
+                    "timestamp": "2026-12-07T10:00:00+00:00",
+                },
+                event_id="safety-price-baseline:BTCUSDT:00000000-0000-0000-0000-000000000001",
+            )
             store.log_event("OrderFilled", {"symbol": "BTCUSDT"})
 
             store.clear()
@@ -580,7 +589,10 @@ class TestHaltStateV2:
             assert store.get_order_record("local-1").state == "UNKNOWN"
             baseline = store.get_latest_event_by_type("DailyRiskBaselineSet")
             assert baseline is not None
-            assert store.get_event_log(100) == [baseline]
+            rows = store.get_event_log(100)
+            assert {row["event_type"] for row in rows} == {
+                "DailyRiskBaselineSet", "SafetyPriceBaselineSet:BTCUSDT"
+            }
             store.close()
 
 class TestTradingServicePersistenceIntegration:
