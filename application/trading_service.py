@@ -182,7 +182,7 @@ class TradingEngineService:
                 "Cannot safely restore persisted daily risk baseline"
             ) from exc
 
-    def _persist_daily_risk_baseline(self, equity: Decimal, now_utc) -> None:
+    def _persist_daily_risk_baseline(self, equity: Decimal, now_utc) -> Decimal:
         """Persist one immutable daily-start equity record per UTC date."""
         if not equity.is_finite() or equity < 0:
             raise ValueError("daily risk baseline must be finite and non-negative")
@@ -203,6 +203,8 @@ class TradingEngineService:
                 raise RuntimeError("Daily risk baseline persistence returned an unexpected date")
             persisted_equity = Decimal(str(metadata["equity"]))
             self.safety_monitor.restore_daily_baseline(persisted_equity, utc_date)
+            return persisted_equity
+        return equity
 
     def attach_strategy(self, strategy: Strategy) -> None:
         """Attach strategy to trading engine service."""
@@ -327,37 +329,28 @@ class TradingEngineService:
             return self._observe_snapshot_locked(snapshot)
 
     def _observe_snapshot_locked(self, snapshot: MarketSnapshot) -> GateDecision:
-        """Record one market observation; repeated uses of its snapshot ID are idempotent."""
+        """Persist daily baseline and advance the price observation exactly once."""
         if snapshot.symbol.strip().upper() != self.symbol.strip().upper():
             return GateDecision(False, "ERR_SYMBOL_MISMATCH", "Snapshot symbol does not match service symbol")
         now = self.clock.now()
         try:
             current_equity = self._current_equity(snapshot)
-            if not self._daily_baseline_initialized:
+            current_date = now.date()
+            if (
+                not self._daily_baseline_initialized
+                or self.safety_monitor._daily_reset_time.date() != current_date
+            ):
+                persisted_equity = self._persist_daily_risk_baseline(current_equity, now)
                 self.safety_monitor.restore_daily_baseline(
-                    current_equity, now.date().isoformat()
+                    persisted_equity, current_date.isoformat()
                 )
-                self._persist_daily_risk_baseline(current_equity, now)
                 self._daily_baseline_initialized = True
-            else:
-                previous_date = self.safety_monitor._daily_reset_time.date()
-                safe = self.safety_monitor.observe_snapshot(
-                    snapshot, now_utc=now, current_equity=current_equity
-                )
-                current_date = self.safety_monitor._daily_reset_time.date()
-                if current_date != previous_date:
-                    self._persist_daily_risk_baseline(
-                        self.safety_monitor.daily_starting_balance, now
-                    )
-        except (TypeError, ValueError, RuntimeError) as exc:
+
+            safe = self.safety_monitor.observe_snapshot(
+                snapshot, now_utc=now, current_equity=current_equity
+            )
+        except (TypeError, ValueError, RuntimeError, Exception) as exc:
             return GateDecision(False, "ERR_PERSISTENCE_FAILED", str(exc))
-        else:
-            if self._daily_baseline_initialized:
-                # A first-observation baseline also needs to seed the breaker
-                # observation; the normal path below handles repeated IDs.
-                safe = self.safety_monitor.observe_snapshot(
-                    snapshot, now_utc=now, current_equity=current_equity
-                )
         if not safe:
             self.latch_halt(
                 "circuit_breaker", source="LiveSafetyMonitor",
