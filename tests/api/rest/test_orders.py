@@ -154,6 +154,7 @@ def _live_server():
     service.set_broker(LiveBrokerAdapter(
         exchange_adapter=adapter, event_bus=service.event_bus, clock=service.clock,
     ))
+    service.mark_reconciliation_ready(True)
     server = ApiServer(
         ApiConfig(
             port=0, token=TOKEN, mode="live", symbol=SYMBOL,

@@ -248,6 +248,13 @@ class TradingEngineService:
     ):
         """Clear a persisted halt only through explicit acknowledgement."""
         with self._submission_lock:
+            current = self.state_store.get_halt_state(scope_key)
+            if current is None:
+                raise KeyError(scope_key)
+            if current.reason in {"daily_loss", "circuit_breaker"}:
+                raise RuntimeError(
+                    f"{current.reason} halt requires its reason-specific recovery workflow"
+                )
             record = self.state_store.acknowledge_and_clear_halt(
                 scope_key=scope_key, acknowledged_by=acknowledged_by,
             )
@@ -349,6 +356,8 @@ class TradingEngineService:
     ) -> tuple[bool, Optional[Any], Optional[str]]:
         """Single serialized submit boundary shared by REST and strategy paths."""
         with self._submission_lock:
+            if not self._is_running:
+                raise RuntimeError("TradingEngineService is not running. Call start() first.")
             decision = self.evaluate_lifecycle_gate()
             if not decision.allowed:
                 return False, None, f"{decision.code}: {decision.reason}"

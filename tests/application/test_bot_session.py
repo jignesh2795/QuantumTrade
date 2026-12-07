@@ -227,6 +227,10 @@ def make_session(strategy, mode="paper", trailing_stop_pct=None, adapter=None,
     )
     if exchange is not None:
         service.set_broker(LiveBrokerAdapter(exchange, service.event_bus, service.clock))
+    if mode == "live":
+        # Test fixture represents an already reconciled, explicitly armed stub account.
+        service.mark_reconciliation_ready(True)
+        service.arm_live()
     session = BotSession(
         service=service,
         adapter=adapter or StubMarketAdapter([]),

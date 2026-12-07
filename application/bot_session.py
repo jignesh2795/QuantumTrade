@@ -400,7 +400,12 @@ class BotSession:
         self._running = False
         self.service.latch_halt(
             reason, source="BotSession",
-            details={"balance": str(balance), "strategy_id": self.strategy.strategy_id},
+            details={
+                "balance": str(balance),
+                "daily_starting_balance": str(self.service.safety_monitor.daily_starting_balance),
+                "daily_start_date": self.service.clock.now().date().isoformat(),
+                "strategy_id": self.strategy.strategy_id,
+            },
         )
         limit = self.service.safety_monitor.config.max_loss_per_day_pct
         self._log_line(f"  🛑 Daily loss limit exceeded. Stopping for today.")
