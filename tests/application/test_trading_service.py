@@ -17,17 +17,48 @@ from core.strategy.strategy import Strategy
 from core.time.clock import SimulatedClock
 from core.risk.trailing_stop import TrailingStopManager
 from adapters.broker_facade import LiveBrokerAdapter, PaperBrokerAdapter
+from adapters.exchange.models import ExchangeOrder, ExchangePosition
 from application.trading_service import TradingEngineService
 
 
 class NoNetworkLiveAdapter:
-    """Minimal live-adapter connection surface for service gate tests."""
+    """Deterministic no-network live exchange adapter for service gate tests."""
+
+    def __init__(self):
+        self.price = Decimal("50000")
+        self.base_free = Decimal("0")
 
     def connect(self):
         return True
 
     def disconnect(self):
         return None
+
+    def submit_order(self, order):
+        if order.side == "BUY":
+            self.base_free += order.quantity
+        else:
+            self.base_free -= order.quantity
+        return ExchangeOrder(
+            exchange_order_id=f"NO-NET-{len(str(order.order_id))}-{order.side}",
+            symbol=order.symbol,
+            side=order.side,
+            order_type=order.order_type,
+            quantity=order.quantity,
+            price=self.price,
+            status="FILLED",
+            filled_quantity=order.quantity,
+            average_fill_price=self.price,
+        )
+
+    def get_position(self, symbol):
+        return ExchangePosition(
+            symbol=symbol,
+            quantity=self.base_free,
+            average_entry_price=self.price if self.base_free > 0 else Decimal("0"),
+            unrealized_pnl=Decimal("0"),
+            free_quantity=self.base_free,
+        )
 
 
 class MockStrategy(Strategy):
@@ -363,6 +394,45 @@ class TestTradingEngineService:
         assert reason is not None and "ERR_SELL_NO_INVENTORY" in reason
         assert service.get_wallet().balance == Decimal("100.0")
         assert service.get_positions() == {}
+        service.stop()
+
+    def test_live_buy_refreshes_free_base_before_reduce_only_sell(self):
+        adapter = NoNetworkLiveAdapter()
+        service = TradingEngineService(
+            symbol="BTCUSDT", initial_balance=Decimal("1000"),
+            mode="live", db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
+        )
+        service.set_broker(LiveBrokerAdapter(adapter, service.event_bus, service.clock))
+        service.mark_reconciliation_ready(True)
+        service.arm_live()
+        service.set_reconciled_free_base_quantity("BTCUSDT", Decimal("0"))
+        service.start()
+        snapshot = self._market_snapshot()
+        buy = TradeIntent(
+            symbol="BTCUSDT", side="BUY", order_type="MARKET",
+            quantity=Decimal("0.001"), strategy_id="live-refresh",
+        )
+
+        buy_ok, buy_order, buy_reason = service.submit_intent(buy, snapshot)
+
+        assert buy_ok is True
+        assert buy_order is not None
+        assert buy_reason is None
+        assert service._reconciled_free_base_quantity["BTCUSDT"] == Decimal("0.001")
+
+        sell = TradeIntent(
+            symbol="BTCUSDT", side="SELL", order_type="MARKET",
+            quantity=Decimal("0.001"), strategy_id="live-refresh",
+        )
+        sell_ok, sell_order, sell_reason = service.submit_intent(sell, snapshot)
+
+        assert sell_ok is True
+        assert sell_order is not None
+        assert sell_reason is None
+        assert service._reconciled_free_base_quantity["BTCUSDT"] == Decimal("0")
+        assert service.get_positions()["BTCUSDT"].quantity == Decimal("0")
         service.stop()
 
     def test_live_sell_cannot_exceed_reconciled_free_base(self):
