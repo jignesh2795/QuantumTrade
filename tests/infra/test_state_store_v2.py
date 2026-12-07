@@ -558,7 +558,7 @@ class TestHaltStateV2:
             assert cleared.cleared_at is not None
             store.close()
 
-    def test_clear_does_not_delete_active_halt_or_order_journal(self):
+    def test_clear_preserves_safety_state_and_daily_risk_baseline(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = StateStore(Path(tmp) / "clear.db")
             store.record_halt(reason="unknown_order", source="reconciler")
@@ -567,9 +567,20 @@ class TestHaltStateV2:
                 client_order_id="client-1", symbol="BTCUSDT", side="BUY",
                 order_type="MARKET", requested_quantity=Decimal("1"), state="UNKNOWN",
             )
+            store.log_event(
+                "DailyRiskBaselineSet",
+                {"utc_date": "2026-12-07", "equity": "100"},
+                event_id="daily-risk-baseline:2026-12-07",
+            )
+            store.log_event("OrderFilled", {"symbol": "BTCUSDT"})
+
             store.clear()
+
             assert len(store.list_active_halts()) == 1
             assert store.get_order_record("local-1").state == "UNKNOWN"
+            baseline = store.get_latest_event_by_type("DailyRiskBaselineSet")
+            assert baseline is not None
+            assert store.get_event_log(100) == [baseline]
             store.close()
 
 class TestTradingServicePersistenceIntegration:
@@ -583,6 +594,8 @@ class TestTradingServicePersistenceIntegration:
             service = TradingEngineService(
                 symbol="BTCUSDT", initial_balance=Decimal("100"),
                 mode="paper", db_path=str(db),
+                max_snapshot_age_seconds=Decimal("31536000"),
+                max_future_clock_skew_seconds=Decimal("5"),
             )
             service.start()
             snapshot = MarketSnapshot(
