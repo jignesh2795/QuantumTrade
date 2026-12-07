@@ -106,6 +106,39 @@ class TestTradingEngineService:
         service.stop()
         assert not service.is_running
 
+    def test_service_submission_lock_is_reentrant(self):
+        service = TradingEngineService(
+            symbol="BTCUSDT", initial_balance=Decimal("100.0"),
+            mode="paper", db_path=":memory:",
+        )
+        assert service._submission_lock.acquire(blocking=False)
+        try:
+            assert service._submission_lock.acquire(blocking=False)
+            service._submission_lock.release()
+        finally:
+            service._submission_lock.release()
+
+    def test_persisted_halt_blocks_submit_and_restart_until_acknowledged(self):
+        service = TradingEngineService(
+            symbol="BTCUSDT", initial_balance=Decimal("100.0"),
+            mode="paper", db_path=":memory:",
+        )
+        service.start()
+        service.latch_halt("test_halt", source="unit_test")
+        assert service.is_halted
+        assert service.evaluate_lifecycle_gate().code == "ERR_SAFETY_HALTED"
+        try:
+            service.start()
+            raise AssertionError("expected persisted halt to block service restart")
+        except RuntimeError as exc:
+            assert "safety halt" in str(exc).lower()
+
+        cleared = service.acknowledge_and_clear_halt(acknowledged_by="operator")
+        assert cleared.cleared_at is not None
+        assert service.is_halted is False
+        service.start()
+        assert service.is_running
+
     def test_process_snapshot_no_intent(self):
         service = TradingEngineService(
             symbol="BTCUSDT",

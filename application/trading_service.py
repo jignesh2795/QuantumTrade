@@ -9,6 +9,7 @@ their internal domain contracts or business rules.
 This service acts as the clean entry point for CLI, REST API (v1.6), and future UI (v1.7).
 """
 
+import threading
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
@@ -28,6 +29,7 @@ from core.wallet.wallet_manager import WalletManager
 from adapters.broker_facade import BrokerAdapter, LiveBrokerAdapter, PaperBrokerAdapter
 from adapters.safety.live_safety_monitor import LiveSafetyConfig, LiveSafetyMonitor
 from infra.persistence.state_store import StateStore
+from application.trading_contracts import GateDecision, ServiceReadiness
 
 
 class TradingEngineService:
@@ -120,6 +122,15 @@ class TradingEngineService:
             ),
         )
 
+        # One service-owned lock serializes the strategy and REST order paths.
+        # A halt flag is raised before waiting for this lock to drain in-flight work.
+        self._submission_lock = threading.RLock()
+        self._halt_requested = threading.Event()
+        self._live_armed = False
+        self._reconciliation_ready = self.mode == "paper"
+        if self.state_store.list_active_halts():
+            self._halt_requested.set()
+
         # Broker facade setup
         self.paper_broker = PaperBrokerAdapter(self.execution_engine)
         self.broker: BrokerAdapter = self.paper_broker
@@ -137,15 +148,132 @@ class TradingEngineService:
         """Override active broker facade."""
         self.broker = broker
 
+    @property
+    def is_live_armed(self) -> bool:
+        """Whether this service instance is explicitly armed for live orders."""
+        return self._live_armed
+
+    @property
+    def is_halted(self) -> bool:
+        """Persistent account/symbol halt state, including an in-flight request."""
+        return self._halt_requested.is_set() or bool(self.state_store.list_active_halts())
+
+    @property
+    def reconciliation_ready(self) -> bool:
+        return self._reconciliation_ready
+
+    def mark_reconciliation_ready(self, ready: bool) -> None:
+        """Set readiness only after an external reconciliation workflow succeeds."""
+        with self._submission_lock:
+            self._reconciliation_ready = bool(ready)
+
+    def arm_live(self) -> None:
+        """Arm this service process; API phrase/authentication remains at the edge."""
+        if self.mode != "live":
+            raise RuntimeError("Only a live-mode service can be armed")
+        with self._submission_lock:
+            if self.is_halted:
+                raise RuntimeError("Cannot arm while a safety halt is active")
+            self._live_armed = True
+
+    def disarm_live(self) -> None:
+        with self._submission_lock:
+            self._live_armed = False
+
+    def evaluate_lifecycle_gate(self) -> GateDecision:
+        """Evaluate the service-owned lifecycle and durable safety latches."""
+        if self._halt_requested.is_set():
+            return GateDecision(False, "ERR_SAFETY_HALTED", "A safety halt is active")
+        active_halts = self.state_store.list_active_halts()
+        if active_halts:
+            self._halt_requested.set()
+            return GateDecision(False, "ERR_SAFETY_HALTED", "A persisted safety halt is active")
+        if not self._is_running:
+            return GateDecision(False, "ERR_SERVICE_NOT_RUNNING", "Trading service is not running")
+        unresolved = self.state_store.list_unresolved_order_records()
+        if unresolved:
+            return GateDecision(
+                False, "ERR_RECONCILIATION_REQUIRED",
+                f"{len(unresolved)} unresolved order record(s) require reconciliation",
+                retryable=True,
+            )
+        if self.mode == "live":
+            if not self._live_armed:
+                return GateDecision(False, "ERR_LIVE_NOT_ARMED", "Live service is not armed")
+            if not self._reconciliation_ready:
+                return GateDecision(
+                    False, "ERR_RECONCILIATION_REQUIRED",
+                    "Live account reconciliation is not confirmed", retryable=True,
+                )
+        return GateDecision(True, "OK", "Lifecycle gate is open")
+
+    def get_readiness(self) -> ServiceReadiness:
+        active_halts = self.state_store.list_active_halts()
+        unresolved = self.state_store.list_unresolved_order_records()
+        halted = self._halt_requested.is_set() or bool(active_halts)
+        lifecycle = "HALTED" if halted else ("RUNNING" if self._is_running else "STOPPED")
+        return ServiceReadiness(
+            lifecycle=lifecycle,
+            mode=self.mode,
+            symbol=self.symbol,
+            halted=halted,
+            active_halt_keys=tuple(item.scope_key for item in active_halts),
+            unresolved_order_count=len(unresolved),
+            reconciliation_ready=self._reconciliation_ready,
+            live_armed=self._live_armed,
+        )
+
+    def latch_halt(
+        self, reason: str, *, source: str, scope: str = "ACCOUNT",
+        symbol: str | None = None, details: Dict[str, Any] | None = None,
+    ):
+        """Persist a halt; block new submissions before waiting for the service lock."""
+        self._halt_requested.set()
+        with self._submission_lock:
+            record = self.state_store.record_halt(
+                reason=reason, source=source, scope=scope, symbol=symbol, details=details,
+                created_at=self.clock.now(),
+            )
+            self._is_running = False
+            self._live_armed = False
+            try:
+                self.broker.disconnect()
+            except Exception:
+                # The durable latch remains authoritative even if disconnect fails.
+                pass
+            return record
+
+    def acknowledge_and_clear_halt(
+        self, scope_key: str = "ACCOUNT", acknowledged_by: str = "",
+    ):
+        """Clear a persisted halt only through explicit acknowledgement."""
+        with self._submission_lock:
+            record = self.state_store.acknowledge_and_clear_halt(
+                scope_key=scope_key, acknowledged_by=acknowledged_by,
+            )
+            if not self.state_store.list_active_halts():
+                self._halt_requested.clear()
+            # Clearing never starts the service or arms live execution.
+            return record
+
     def start(self) -> None:
-        """Start the trading engine service."""
-        self.broker.connect()
-        self._is_running = True
+        """Start the service without ever clearing a persisted safety halt."""
+        with self._submission_lock:
+            if self.is_halted:
+                raise RuntimeError("Cannot start while a safety halt is active")
+            if self._is_running:
+                return
+            self.broker.connect()
+            self._is_running = True
 
     def stop(self) -> None:
-        """Stop trading engine service gracefully."""
-        self._is_running = False
-        self.broker.disconnect()
+        """Idempotently stop the service and always disarm live execution."""
+        with self._submission_lock:
+            was_running = self._is_running
+            self._is_running = False
+            self._live_armed = False
+            if was_running:
+                self.broker.disconnect()
 
     @property
     def is_running(self) -> bool:
@@ -153,6 +281,11 @@ class TradingEngineService:
         return self._is_running
 
     def process_snapshot(self, snapshot: MarketSnapshot) -> Dict[str, Any]:
+        """Serialize strategy evaluation with REST submissions."""
+        with self._submission_lock:
+            return self._process_snapshot_locked(snapshot)
+
+    def _process_snapshot_locked(self, snapshot: MarketSnapshot) -> Dict[str, Any]:
         """
         Process a single market snapshot through the full trading pipeline:
         TrailingStop -> Strategy Evaluation -> Order Processing -> Execution.
@@ -210,6 +343,18 @@ class TradingEngineService:
         return results
 
     def submit_intent(
+        self,
+        intent: TradeIntent,
+        snapshot: MarketSnapshot,
+    ) -> tuple[bool, Optional[Any], Optional[str]]:
+        """Single serialized submit boundary shared by REST and strategy paths."""
+        with self._submission_lock:
+            decision = self.evaluate_lifecycle_gate()
+            if not decision.allowed:
+                return False, None, f"{decision.code}: {decision.reason}"
+            return self._submit_intent_locked(intent, snapshot)
+
+    def _submit_intent_locked(
         self,
         intent: TradeIntent,
         snapshot: MarketSnapshot,

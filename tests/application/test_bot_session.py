@@ -349,29 +349,24 @@ class TestBotSessionPipeline:
         # 0.05 BTC held, no further fills after the halt
         assert session.service.get_positions()[SYMBOL].quantity == Decimal("0.05")
 
-    def test_daily_loss_halt_then_restart_resumes_after_recovery(self):
-        # buy, 5 crash ticks, 5 recovery ticks (gradual — a jump trips the
-        # circuit breaker), then the recovery SELL
-        script = (intent("BUY", "0.05"),) + (None,) * 10 + (intent("SELL", "0.05"),)
-        session = self._buy_session(script)
+    def test_daily_loss_halt_is_persisted_and_restart_is_blocked(self):
+        session = self._buy_session((intent("BUY", "0.05"),))
         session.tick(make_snapshot("1000.0"))
         for price in ("950.0", "900.0", "850.0", "820.0", "800.0"):
             session.tick(make_snapshot(price))
+
         assert session.halted_reason == "daily_loss"
         assert session.is_running is False
+        assert session.service.is_halted is True
+        persisted = session.service.state_store.list_active_halts()
+        assert len(persisted) == 1
+        assert persisted[0].reason == "daily_loss"
 
-        session.start()          # restart after halt
-        assert session.halted_reason is None
-        assert session.is_running is True
-
-        for price in ("850.0", "900.0", "950.0", "1000.0", "1050.0", "1150.0"):
-            session.tick(make_snapshot(price))  # equity climbs back above start
-        result = session.tick(make_snapshot("1200.0"))  # recovered -> SELL fills
-        assert result is not None
-        assert result["fills"] == 1
-        assert session.service.trade_count == 2
-        assert session.service.get_positions()[SYMBOL].quantity == Decimal("0")
-        session.stop()
+        try:
+            session.start()
+            raise AssertionError("a persisted safety halt must block session restart")
+        except RuntimeError as exc:
+            assert "safety halt is active" in str(exc).lower()
 
     def test_trade_counter_resets_on_new_utc_day(self):
         session = self._buy_session((intent("BUY", "0.05"), None))

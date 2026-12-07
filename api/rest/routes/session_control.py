@@ -115,7 +115,7 @@ def _build_strategy(name: str, symbol: str):
 
 def _require_armed(ctx: ApiContext) -> None:
     """Live-mode session actions require the per-process arm gate."""
-    if ctx.config.mode == "live" and not ctx.arm.is_armed:
+    if ctx.config.mode == "live" and (not ctx.arm.is_armed or not ctx.service.is_live_armed):
         raise ApiError(
             403, "ERR_LIVE_NOT_ARMED",
             "Live mode requires arming with the exact confirmation phrase "
@@ -137,6 +137,11 @@ def handle_start(ctx: ApiContext, params: dict):
     """Start the embedded BotSession. 201 + session id; 409 when running."""
     _require_armed(ctx)
     symbol = str(params.get("symbol") or ctx.config.symbol)
+    if symbol.strip().upper() != ctx.service.symbol.strip().upper():
+        raise ApiError(
+            422, "ERR_SYMBOL_MISMATCH",
+            "Session symbol must match the configured trading service symbol",
+        )
     name = str(params.get("strategy") or "").strip().lower()
     if not name:
         raise ApiError(400, "ERR_VALIDATION", "Field 'strategy' is required")
@@ -186,6 +191,7 @@ def handle_stop(ctx: ApiContext, params: dict) -> dict:
         session.stop(reason="api session stop")
         if ctx.config.mode == "live":
             ctx.arm.reset()
+            ctx.service.disarm_live()
 
     return {
         "stopped_at": stopped_at.isoformat(),
@@ -229,4 +235,9 @@ def handle_arm(ctx: ApiContext, params: dict) -> dict:
             "Arm phrase does not match the required confirmation — real-money "
             "trading stays locked",
         )
+    try:
+        ctx.service.arm_live()
+    except RuntimeError as exc:
+        ctx.arm.reset()
+        raise ApiError(409, "ERR_SAFETY_HALTED", str(exc)) from exc
     return {"armed": True, "mode": "live"}

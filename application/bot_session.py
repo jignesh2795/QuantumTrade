@@ -115,12 +115,18 @@ class BotSession:
         """
         if self._thread is not None and self._thread.is_alive():
             return
-        self._closed = False
-        self._halted_reason = None
-        self._running = True
+        if self.service.is_halted:
+            active = self.service.state_store.list_active_halts()
+            self._halted_reason = active[-1].reason if active else "safety_halt"
+            raise RuntimeError(
+                f"Cannot restart BotSession while service safety halt is active: {self._halted_reason}"
+            )
         if self.warmup_csv:
             self.warmup_from_csv(self.warmup_csv)
         self.service.start()
+        self._closed = False
+        self._halted_reason = None
+        self._running = True
         self._started_at = datetime.now(timezone.utc)
         self._thread = threading.Thread(
             target=self._poll_loop, daemon=True, name="bot-session"
@@ -260,6 +266,12 @@ class BotSession:
         """
         if self._closed:
             return None
+        if self.service.is_halted:
+            self._running = False
+            active = self.service.state_store.list_active_halts()
+            if active:
+                self._halted_reason = active[-1].reason
+            return None
         self._tick_count += 1
         self._last_snapshot = snapshot
 
@@ -289,6 +301,7 @@ class BotSession:
                     reason="Circuit breaker active",
                     price=snapshot.last_trade_price,
                 )
+                self._halt("circuit_breaker", self.service.get_wallet().balance)
             return None
 
         # Equity-based daily loss (balance + open position value, so a fresh
@@ -385,6 +398,10 @@ class BotSession:
     def _halt(self, reason: str, balance: Decimal) -> None:
         self._halted_reason = reason
         self._running = False
+        self.service.latch_halt(
+            reason, source="BotSession",
+            details={"balance": str(balance), "strategy_id": self.strategy.strategy_id},
+        )
         limit = self.service.safety_monitor.config.max_loss_per_day_pct
         self._log_line(f"  🛑 Daily loss limit exceeded. Stopping for today.")
         self._notifier.send_daily_loss_limit(balance=balance, limit_pct=limit)

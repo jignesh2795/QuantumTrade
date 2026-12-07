@@ -20,15 +20,12 @@ Error codes (plan K):
     ERR_ORDER_REJECTED    422  risk engine rejected the intent
 """
 
-import threading
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict
 
 from api.rest.context import ApiContext
 from api.rest.router import ApiError
 from api.rest.routes._utils import event_log_view, parse_limit, read_event_rows
-
-_ORDER_LOCK = threading.Lock()
 
 _ORDER_EVENTS = (
     "OrderSubmitted",
@@ -188,13 +185,10 @@ def handle_order_submit(ctx: ApiContext, body: Dict[str, Any]):
         strategy_id=body.get("strategy_id") or "API",
     )
 
-    with _ORDER_LOCK:
-        try:
-            ok, ex_order, reason = service.submit_intent(intent, snapshot)
-        except RuntimeError as exc:
-            # submit_intent raises RuntimeError when the service is not running;
-            # this can happen if the service stops between our check above and here.
-            raise ApiError(409, "ERR_SERVICE_NOT_RUNNING", str(exc)) from exc
+    try:
+        ok, ex_order, reason = service.submit_intent(intent, snapshot)
+    except RuntimeError as exc:
+        raise ApiError(409, "ERR_SERVICE_NOT_RUNNING", str(exc)) from exc
 
     if not ok:
         raise ApiError(

@@ -46,6 +46,14 @@ class ApiServer:
         self.arm = LiveArm()
         self._market_adapter = market_adapter or self._build_market_adapter(config)
         self.service = service if service is not None else self._build_service(config)
+        if self.service.mode.lower() != config.mode.lower():
+            raise ValueError(
+                f"API/service mode mismatch: config={config.mode!r}, service={self.service.mode!r}"
+            )
+        if self.service.symbol.strip().upper() != config.symbol.strip().upper():
+            raise ValueError(
+                f"API/service symbol mismatch: config={config.symbol!r}, service={self.service.symbol!r}"
+            )
         self.ctx = ApiContext(
             config=config,
             service=self.service,
@@ -121,6 +129,7 @@ class ApiServer:
         if thread is not None:
             thread.join(timeout=5)
         self.arm.reset()
+        self.service.disarm_live()
 
     # ── introspection ───────────────────────────────────────────────────────
 
