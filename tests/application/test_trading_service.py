@@ -3,7 +3,7 @@ test_trading_service.py — Unit tests for TradingEngineService and TrailingStop
 """
 
 from decimal import Decimal
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from core.contracts.market_snapshot import MarketSnapshot
 from core.contracts.strategy_result import StrategyResult
@@ -146,6 +146,128 @@ class TestTradingEngineService:
         assert service.is_halted is False
         service.start()
         assert service.is_running
+
+    @staticmethod
+    def _market_snapshot(timestamp=None, symbol="BTCUSDT"):
+        price = Decimal("50000")
+        return MarketSnapshot(
+            symbol=symbol,
+            timestamp=timestamp or datetime.now(timezone.utc),
+            last_trade_price=price,
+            bid_price=price - Decimal("1"),
+            ask_price=price + Decimal("1"),
+        )
+
+    def test_missing_snapshot_policy_fails_closed_before_order_mutation(self):
+        service = TradingEngineService(
+            symbol="BTCUSDT", initial_balance=Decimal("100.0"),
+            mode="paper", db_path=":memory:",
+        )
+        service.start()
+        broker_calls = []
+        approved_events = []
+        service.broker.execute_order = lambda order, snapshot: broker_calls.append(order)
+        service.event_bus.subscribe("OrderApproved", lambda event: approved_events.append(event))
+        wallet_before = service.get_wallet()
+        intent = TradeIntent(
+            symbol="BTCUSDT", side="BUY", order_type="MARKET",
+            quantity=Decimal("0.001"), strategy_id="gate-test",
+        )
+
+        ok, exchange_order, reason = service.submit_intent(
+            intent, self._market_snapshot()
+        )
+
+        assert ok is False
+        assert exchange_order is None
+        assert reason is not None and "ERR_SNAPSHOT_POLICY_MISSING" in reason
+        assert broker_calls == []
+        assert approved_events == []
+        assert service.get_wallet() == wallet_before
+        assert service.get_positions() == {}
+        service.stop()
+
+    def test_stale_and_future_snapshots_fail_closed(self):
+        service = TradingEngineService(
+            symbol="BTCUSDT", initial_balance=Decimal("100.0"),
+            mode="paper", db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("5"),
+            max_future_clock_skew_seconds=Decimal("2"),
+        )
+        service.start()
+        intent = TradeIntent(
+            symbol="BTCUSDT", side="BUY", order_type="MARKET",
+            quantity=Decimal("0.001"), strategy_id="gate-test",
+        )
+        now = datetime.now(timezone.utc)
+        for stamp, expected in (
+            (now - timedelta(seconds=20), "ERR_SNAPSHOT_STALE"),
+            (now + timedelta(seconds=5), "ERR_SNAPSHOT_FUTURE"),
+        ):
+            ok, exchange_order, reason = service.submit_intent(
+                intent, self._market_snapshot(stamp)
+            )
+            assert ok is False
+            assert exchange_order is None
+            assert reason is not None and expected in reason
+        assert service.get_wallet().balance == Decimal("100.0")
+        assert service.get_positions() == {}
+        service.stop()
+
+    def test_symbol_mismatch_and_naked_sell_are_rejected(self):
+        service = TradingEngineService(
+            symbol="BTCUSDT", initial_balance=Decimal("100.0"),
+            mode="paper", db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
+        )
+        service.start()
+        mismatched = TradeIntent(
+            symbol="ETHUSDT", side="BUY", order_type="MARKET",
+            quantity=Decimal("0.001"), strategy_id="gate-test",
+        )
+        ok, _, reason = service.submit_intent(mismatched, self._market_snapshot())
+        assert not ok
+        assert reason is not None and "ERR_SYMBOL_MISMATCH" in reason
+
+        naked_sell = TradeIntent(
+            symbol="BTCUSDT", side="SELL", order_type="MARKET",
+            quantity=Decimal("0.001"), strategy_id="gate-test",
+        )
+        ok, _, reason = service.submit_intent(naked_sell, self._market_snapshot())
+        assert not ok
+        assert reason is not None and "ERR_SELL_NO_INVENTORY" in reason
+        assert service.get_wallet().balance == Decimal("100.0")
+        assert service.get_positions() == {}
+        service.stop()
+
+    def test_sell_cannot_exceed_managed_position(self):
+        service = TradingEngineService(
+            symbol="BTCUSDT", initial_balance=Decimal("100.0"),
+            mode="paper", db_path=":memory:",
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
+        )
+        service.start()
+        snapshot = self._market_snapshot()
+        buy = TradeIntent(
+            symbol="BTCUSDT", side="BUY", order_type="MARKET",
+            quantity=Decimal("0.001"), strategy_id="gate-test",
+        )
+        ok, exchange_order, reason = service.submit_intent(buy, snapshot)
+        assert ok and exchange_order is not None and reason is None
+        balance_after_buy = service.get_wallet().balance
+        oversized_sell = TradeIntent(
+            symbol="BTCUSDT", side="SELL", order_type="MARKET",
+            quantity=Decimal("0.002"), strategy_id="gate-test",
+        )
+        ok, exchange_order, reason = service.submit_intent(oversized_sell, snapshot)
+        assert not ok
+        assert exchange_order is None
+        assert reason is not None and "ERR_SELL_EXCEEDS_POSITION" in reason
+        assert service.get_wallet().balance == balance_after_buy
+        assert service.get_positions()["BTCUSDT"].quantity == Decimal("0.001")
+        service.stop()
 
     def test_process_snapshot_no_intent(self):
         service = TradingEngineService(
