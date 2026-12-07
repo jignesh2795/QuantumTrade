@@ -288,6 +288,54 @@ class TradingEngineService:
             return GateDecision(False, "ERR_CIRCUIT_BREAKER", "Price-movement circuit breaker is active")
         return GateDecision(True, "OK", "Snapshot observed")
 
+    def evaluate_snapshot_gate(self, snapshot: MarketSnapshot) -> GateDecision:
+        """Common preflight for every strategy tick and external order request."""
+        lifecycle = self.evaluate_lifecycle_gate()
+        if not lifecycle.allowed:
+            return lifecycle
+        if snapshot.symbol.strip().upper() != self.symbol.strip().upper():
+            return GateDecision(
+                False, "ERR_SYMBOL_MISMATCH",
+                "Snapshot symbol does not match configured service symbol",
+            )
+
+        max_age = self.max_snapshot_age_seconds
+        max_future = self.max_future_clock_skew_seconds
+        if max_age is None or max_future is None:
+            return GateDecision(
+                False, "ERR_SNAPSHOT_POLICY_MISSING",
+                "Explicit positive snapshot-age and future-clock-skew limits are required",
+            )
+        if (
+            not max_age.is_finite() or max_age <= 0
+            or not max_future.is_finite() or max_future <= 0
+        ):
+            return GateDecision(
+                False, "ERR_SNAPSHOT_POLICY_INVALID",
+                "Snapshot time limits must be positive finite Decimals",
+            )
+
+        now = self.clock.now()
+        try:
+            self.safety_monitor._validate_utc(snapshot.timestamp, "snapshot.timestamp")
+            self.safety_monitor._validate_utc(now, "clock.now()")
+        except (TypeError, ValueError) as exc:
+            return GateDecision(False, "ERR_SNAPSHOT_INVALID", str(exc))
+        if not snapshot.last_trade_price.is_finite() or snapshot.last_trade_price <= 0:
+            return GateDecision(False, "ERR_SNAPSHOT_INVALID", "Snapshot last trade price must be finite and positive")
+        age = self._seconds(now - snapshot.timestamp)
+        if age > max_age:
+            return GateDecision(
+                False, "ERR_SNAPSHOT_STALE",
+                "Market snapshot is older than the configured maximum age",
+            )
+        if age < -max_future:
+            return GateDecision(
+                False, "ERR_SNAPSHOT_FUTURE",
+                "Market snapshot exceeds the permitted future clock skew",
+            )
+        return self.evaluate_safety_gate(snapshot)
+
     def evaluate_safety_gate(self, snapshot: MarketSnapshot) -> GateDecision:
         observed = self.observe_snapshot(snapshot)
         if not observed.allowed:
@@ -353,27 +401,6 @@ class TradingEngineService:
         elif intent.price is not None:
             return GateDecision(False, "ERR_INTENT_INVALID", "MARKET order cannot specify a price")
 
-        max_age = self.max_snapshot_age_seconds
-        max_future = self.max_future_clock_skew_seconds
-        if max_age is None or max_future is None:
-            return GateDecision(
-                False, "ERR_SNAPSHOT_POLICY_MISSING",
-                "Explicit positive snapshot-age and future-clock-skew limits are required",
-            )
-        if not max_age.is_finite() or max_age <= 0 or not max_future.is_finite() or max_future <= 0:
-            return GateDecision(False, "ERR_SNAPSHOT_POLICY_INVALID", "Snapshot time limits must be positive")
-        now = self.clock.now()
-        try:
-            self.safety_monitor._validate_utc(snapshot.timestamp, "snapshot.timestamp")
-            self.safety_monitor._validate_utc(now, "clock.now()")
-        except ValueError as exc:
-            return GateDecision(False, "ERR_SNAPSHOT_INVALID", str(exc))
-        age = self._seconds(now - snapshot.timestamp)
-        if age > max_age:
-            return GateDecision(False, "ERR_SNAPSHOT_STALE", "Market snapshot is older than the configured maximum")
-        if age < -max_future:
-            return GateDecision(False, "ERR_SNAPSHOT_FUTURE", "Market snapshot is too far in the future")
-
         if intent.side == "SELL":
             position = self.position_manager.all_positions().get(expected_symbol)
             if position is None or position.is_closed or position.quantity <= 0:
@@ -391,7 +418,7 @@ class TradingEngineService:
                 if quantity > free_base:
                     return GateDecision(False, "ERR_SELL_EXCEEDS_FREE_BASE", "SELL exceeds reconciled free base inventory")
 
-        return self.evaluate_safety_gate(snapshot)
+        return self.evaluate_snapshot_gate(snapshot)
 
     def get_readiness(self) -> ServiceReadiness:
         active_halts = self.state_store.list_active_halts()
@@ -502,7 +529,7 @@ class TradingEngineService:
             "trailing_stop_triggered": False,
         }
 
-        safety_decision = self.evaluate_safety_gate(snapshot)
+        safety_decision = self.evaluate_snapshot_gate(snapshot)
         if not safety_decision.allowed:
             results["blocked"] = True
             results["block_code"] = safety_decision.code
