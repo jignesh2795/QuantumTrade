@@ -257,17 +257,7 @@ class BotSession:
     # ── single tick (the shared pipeline) ─────────────────────────────────────
 
     def tick(self, snapshot: MarketSnapshot):
-        """
-        Run one tick through the full session pipeline.
-
-        Safety (circuit breaker, spread, trade rate) -> equity daily-loss
-        halt -> UTC day-rollover trade-count reset -> regime switch -> ATR
-        sizing -> service.process_snapshot (trailing stop -> strategy ->
-        OrderManager/RiskEngine -> broker -> wallet/position events).
-
-        Returns the service result dict, or None when the tick was blocked
-        (safety, halt, or session closed). A no-op after stop().
-        """
+        """Observe and gate one snapshot before any strategy/session mutation."""
         if self._closed:
             return None
         if self.service.is_halted:
@@ -276,10 +266,32 @@ class BotSession:
             if active:
                 self._halted_reason = active[-1].reason
             return None
-        self._tick_count += 1
-        self._last_snapshot = snapshot
 
-        # Runner UI hook (tick header / daily summary) before the pipeline.
+        self._last_snapshot = snapshot
+        decision = self.service.evaluate_snapshot_gate(snapshot)
+        if not decision.allowed:
+            if self.service.is_halted:
+                self._running = False
+                active = self.service.state_store.list_active_halts()
+                if active:
+                    self._halted_reason = active[-1].reason
+                if self._halted_reason == "daily_loss":
+                    self._notifier.send_daily_loss_limit(
+                        balance=self.service.get_wallet().balance,
+                        limit_pct=self.service.safety_monitor.config.max_loss_per_day_pct,
+                    )
+                elif self._halted_reason == "circuit_breaker":
+                    self._notifier.send_circuit_breaker(
+                        reason="Circuit breaker active",
+                        price=snapshot.last_trade_price,
+                    )
+            else:
+                self._log_line(f"  🛑 Snapshot/order preflight blocked: {decision.code} — {decision.reason}")
+            return None
+
+        self._tick_count += 1
+
+        # Runner UI hook (tick header / daily summary) after snapshot validation.
         if self._on_tick is not None:
             self._on_tick(snapshot)
 
@@ -293,28 +305,6 @@ class BotSession:
             self.service.reset_trade_count()
             self._log_line("  📅 New UTC day — trade counter reset")
         self._last_day = today
-
-        # Safety pre-checks (same non-optional glue the runners use today).
-        safety = self.service.safety_monitor
-        if not safety.is_safe_to_trade(snapshot):
-            if safety.is_circuit_breaker_active():
-                self._log_line(
-                    f"  🛑 Circuit breaker ACTIVE at ${snapshot.last_trade_price}"
-                )
-                self._notifier.send_circuit_breaker(
-                    reason="Circuit breaker active",
-                    price=snapshot.last_trade_price,
-                )
-                self._halt("circuit_breaker", self.service.get_wallet().balance)
-            return None
-
-        # Equity-based daily loss (balance + open position value, so a fresh
-        # buy is not mistaken for a loss).
-        balance = self.service.get_wallet().balance
-        equity = self._equity(snapshot)
-        if safety.check_daily_loss(balance, current_equity=equity):
-            self._halt("daily_loss", balance)
-            return None
 
         # Regime-aware strategy switching (optional).
         if self._regime_switcher is not None:
@@ -330,10 +320,10 @@ class BotSession:
                 self._log_line(f"  {msg}")
                 if self._log is not None:
                     self._log.trade(msg)
-                self._notifier.send_raw(f"📊 *Regime Switch*\n{msg}")
+                self._notifier.send_raw(f"📊 *Regime Switch*\\n{msg}")
 
-        # ATR-based dynamic position sizing (optional; updates the strategy's
-        # position_size_pct before evaluation so quantities are right).
+        # ATR-based dynamic position sizing (optional).
+        balance = self.service.get_wallet().balance
         if (
             self._position_sizer is not None
             and hasattr(self.strategy, "position_size_pct")
@@ -344,8 +334,9 @@ class BotSession:
             if new_pct != self.strategy.position_size_pct:
                 self.strategy.position_size_pct = new_pct
 
-        # Authoritative trading pipeline (trailing stop -> strategy -> risk ->
-        # execution -> wallet/position events).
+        # The service re-checks the same snapshot under its serialized lock
+        # immediately before strategy/order processing. Snapshot observation
+        # is idempotent by snapshot_id, so this cannot move the breaker baseline twice.
         result = self.service.process_snapshot(snapshot)
         if result.get("trailing_stop_triggered"):
             msg = (
@@ -355,7 +346,13 @@ class BotSession:
             self._log_line(f"  🛑 {msg}")
             if self._log is not None:
                 self._log.trade("TRAILING_STOP " + msg)
-            self._notifier.send_raw(f"⚠️ *Trailing Stop*\n{msg}")
+            self._notifier.send_raw(f"⚠️ *Trailing Stop*\\n{msg}")
+        if result.get("blocked"):
+            self._log_line(
+                f"  🛑 Service gate blocked processing: "
+                f"{result.get('block_code')} — {result.get('block_reason')}"
+            )
+            return None
         return result
 
     # ── safety state (plan E.2 accessor) ──────────────────────────────────────
