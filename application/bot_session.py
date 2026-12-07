@@ -286,7 +286,10 @@ class BotSession:
                         price=snapshot.last_trade_price,
                     )
             else:
-                self._log_line(f"  🛑 Snapshot/order preflight blocked: {decision.code} — {decision.reason}")
+                self._log_line(
+                    f"  🛑 Snapshot/order preflight blocked: "
+                    f"{decision.code} — {decision.reason}"
+                )
             return None
 
         self._tick_count += 1
@@ -334,9 +337,9 @@ class BotSession:
             if new_pct != self.strategy.position_size_pct:
                 self.strategy.position_size_pct = new_pct
 
-        # The service re-checks the same snapshot under its serialized lock
-        # immediately before strategy/order processing. Snapshot observation
-        # is idempotent by snapshot_id, so this cannot move the breaker baseline twice.
+        # The service re-checks this snapshot under its serialized lock
+        # immediately before strategy/order processing. Observation is
+        # idempotent by snapshot_id, so the price baseline advances only once.
         result = self.service.process_snapshot(snapshot)
         if result.get("trailing_stop_triggered"):
             msg = (
