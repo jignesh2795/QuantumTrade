@@ -4,6 +4,8 @@ test_config.py — ApiConfig defaults, env parsing, validation (v1.6).
 Env parsing is pure (mapping in, config out) — no os.environ mutation.
 """
 
+from decimal import Decimal
+
 from api.config import ApiConfig
 
 
@@ -18,6 +20,8 @@ class TestApiConfigDefaults:
         assert cfg.token is None
         assert cfg.db_path is None
         assert cfg.log_requests is False
+        assert cfg.max_snapshot_age_seconds is None
+        assert cfg.max_future_clock_skew_seconds is None
 
     def test_default_db_paths_follow_runners(self) -> None:
         assert ApiConfig.from_env({}).resolved_db_path().endswith(
@@ -102,6 +106,26 @@ class TestApiConfigValidation:
                 assert False, f"expected ValueError for queue {bad}"
             except ValueError:
                 pass
+
+    def test_snapshot_freshness_limits_parse_as_positive_decimals(self) -> None:
+        cfg = ApiConfig.from_env({
+            "QT_API_MAX_SNAPSHOT_AGE_SECONDS": "12.5",
+            "QT_API_MAX_FUTURE_CLOCK_SKEW_SECONDS": "2",
+        })
+        assert cfg.max_snapshot_age_seconds == Decimal("12.5")
+        assert cfg.max_future_clock_skew_seconds == Decimal("2")
+
+    def test_invalid_snapshot_freshness_limits_rejected(self) -> None:
+        for key in (
+            "QT_API_MAX_SNAPSHOT_AGE_SECONDS",
+            "QT_API_MAX_FUTURE_CLOCK_SKEW_SECONDS",
+        ):
+            for value in ("0", "-1", "NaN", "Infinity", "not-a-number"):
+                try:
+                    ApiConfig.from_env({key: value})
+                    assert False, f"expected ValueError for {key}={value}"
+                except ValueError:
+                    pass
 
     def test_non_numeric_port_rejected(self) -> None:
         try:
