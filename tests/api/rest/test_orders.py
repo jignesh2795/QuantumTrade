@@ -119,6 +119,8 @@ def _paper_server(initial_balance=Decimal("200.0"), adapter=None, poll_interval=
         ApiConfig(
             port=0, token=TOKEN, mode="paper", symbol=SYMBOL,
             db_path=db_path, poll_interval_seconds=poll_interval,
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         ),
         service=service,
         market_adapter=adapter or StubAdapter(),
@@ -159,6 +161,8 @@ def _live_server():
         ApiConfig(
             port=0, token=TOKEN, mode="live", symbol=SYMBOL,
             db_path=db_path, poll_interval_seconds=0.05,
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         ),
         service=service,
         market_adapter=adapter,
@@ -815,6 +819,8 @@ class TestSubmitIntentUnit:
         db_path = os.path.join(tempfile.mkdtemp(), "unit.db")
         svc = TradingEngineService(
             symbol=SYMBOL, mode="paper", db_path=db_path, initial_balance=balance,
+            max_snapshot_age_seconds=Decimal("31536000"),
+            max_future_clock_skew_seconds=Decimal("5"),
         )
         svc.start()
         svc.paper_broker.update_snapshot(_snapshot())
