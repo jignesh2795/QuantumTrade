@@ -534,6 +534,42 @@ class TestRiskRejection:
         assert payload["error"]["code"] == "ERR_ORDER_REJECTED"
 
 
+class TestServiceGateErrorMapping:
+
+    def test_missing_freshness_policy_maps_to_503(self):
+        db_path = os.path.join(tempfile.mkdtemp(), "missing_policy.db")
+        service = TradingEngineService(
+            symbol=SYMBOL, mode="paper", db_path=db_path,
+            initial_balance=Decimal("200.0"),
+        )
+        server = ApiServer(
+            ApiConfig(
+                port=0, token=TOKEN, mode="paper", symbol=SYMBOL,
+                db_path=db_path,
+            ),
+            service=service,
+            market_adapter=StubAdapter(),
+        )
+        server.start()
+        service.start()
+        service.paper_broker.update_snapshot(_snapshot())
+        approved = []
+        service.event_bus.subscribe("OrderApproved", lambda event: approved.append(event))
+        try:
+            status, payload = _post_order(server.port, {
+                "symbol": SYMBOL, "side": "BUY",
+                "order_type": "MARKET", "quantity": "0.001",
+            })
+        finally:
+            service.stop()
+            server.stop()
+
+        assert status == 503
+        assert payload["error"]["code"] == "ERR_SNAPSHOT_POLICY_MISSING"
+        assert approved == []
+        assert service.get_wallet().balance == Decimal("200.0")
+
+
 # ─── live-mode arm gate ───────────────────────────────────────────────────────
 
 
