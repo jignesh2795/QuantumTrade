@@ -138,10 +138,10 @@ class TradingEngineService:
         self._halt_requested = threading.Event()
         self._live_armed = False
         self._reconciliation_ready = self.mode == "paper"
+        # Unknown after restart until reconciliation supplies authoritative free
+        # base-asset quantity. Managed position total is not interchangeable with
+        # exchange free quantity because some assets may be locked in open orders.
         self._reconciled_free_base_quantity: Dict[str, Decimal] = {}
-        for position in (initial_positions or {}).values():
-            if position.quantity >= 0:
-                self._reconciled_free_base_quantity[position.symbol.upper()] = position.quantity
         if self.state_store.list_active_halts():
             self._halt_requested.set()
 
