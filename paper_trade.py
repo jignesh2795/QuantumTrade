@@ -215,7 +215,9 @@ class PaperTradingSession:
                  notifier: TelegramNotifier | None = None,
                  regime_switch: bool = False,
                  atr_sizing: bool = True,
-                 trailing_stop_pct: float | None = None):
+                 trailing_stop_pct: float | None = None,
+                 max_snapshot_age_seconds: Decimal | None = None,
+                 max_future_clock_skew_seconds: Decimal | None = None):
         self.symbol = symbol
         self.poll_interval = poll_interval
 
@@ -243,6 +245,8 @@ class PaperTradingSession:
             mode="paper",
             db_path=str(PAPER_DB_PATH),
             trailing_stop_pct=trailing_stop_pct,
+            max_snapshot_age_seconds=max_snapshot_age_seconds,
+            max_future_clock_skew_seconds=max_future_clock_skew_seconds,
         )
         self.service.attach_strategy(strategy)
 
