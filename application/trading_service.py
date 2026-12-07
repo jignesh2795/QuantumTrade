@@ -344,7 +344,7 @@ class TradingEngineService:
             current_date = now.date()
             if (
                 not self._daily_baseline_initialized
-                or self.safety_monitor._daily_reset_time.date() != current_date
+                or self.safety_monitor.daily_reset_date != current_date
             ):
                 persisted_equity = self._persist_daily_risk_baseline(current_equity, now)
                 self.safety_monitor.restore_daily_baseline(
