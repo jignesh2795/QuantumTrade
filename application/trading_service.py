@@ -277,6 +277,25 @@ class TradingEngineService:
         with self._submission_lock:
             self._reconciled_free_base_quantity[symbol.strip().upper()] = value
 
+    def _refresh_live_free_base_quantity(self, symbol: str) -> bool:
+        """Refresh authoritative free base after a fill; never infer it from fills."""
+        if not isinstance(self.broker, LiveBrokerAdapter):
+            self._reconciled_free_base_quantity.pop(symbol.strip().upper(), None)
+            return False
+        try:
+            exchange_position = self.broker.get_position(symbol)
+            free_quantity = getattr(exchange_position, "free_quantity", None)
+            if free_quantity is None:
+                self._reconciled_free_base_quantity.pop(symbol.strip().upper(), None)
+                return False
+            self.set_reconciled_free_base_quantity(symbol, free_quantity)
+            return True
+        except Exception:
+            # The exchange side effect may have completed, but free inventory is
+            # not proven. New SELLs stay blocked until a later successful refresh.
+            self._reconciled_free_base_quantity.pop(symbol.strip().upper(), None)
+            return False
+
     def arm_live(self) -> None:
         """Arm this service process; API phrase/authentication remains at the edge."""
         if self.mode != "live":
@@ -737,18 +756,18 @@ class TradingEngineService:
             # into the adapter cannot slip through behind an emergency request.
             if self._halt_requested.is_set():
                 return False, None, "ERR_SAFETY_HALTED: Halt requested before broker submission"
+            if self.mode == "live":
+                # A submitted order may change free/locked inventory even when
+                # the adapter later returns an ambiguous Optional result.
+                self._reconciled_free_base_quantity.pop(
+                    intent.symbol.strip().upper(), None
+                )
             ex_order = self.broker.execute_order(order, snapshot)
             if ex_order and ex_order.status in ("FILLED", "PARTIALLY_FILLED"):
                 self.safety_monitor.record_trade(self.clock.now())
                 self._trade_count += 1
                 if self.mode == "live":
-                    # A fill result does not include authoritative post-trade
-                    # free base balance or base-asset commission/locked-order
-                    # details. Invalidate the startup free-balance observation;
-                    # SELL stays blocked until reconciliation refreshes it.
-                    self._reconciled_free_base_quantity.pop(
-                        intent.symbol.strip().upper(), None
-                    )
+                    self._refresh_live_free_base_quantity(intent.symbol)
                 if intent.side == "BUY":
                     self.trailing_stop_manager.update_peak_on_buy(intent.symbol, snapshot.last_trade_price)
             return True, ex_order, None
