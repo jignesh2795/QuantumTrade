@@ -211,7 +211,11 @@ class TradingEngineService:
         self.active_strategy = strategy
 
     def set_broker(self, broker: BrokerAdapter) -> None:
-        """Override active broker facade."""
+        """Attach a broker facade compatible with the service's execution mode."""
+        if self.mode == "live" and isinstance(broker, PaperBrokerAdapter):
+            raise ValueError("live mode cannot use PaperBrokerAdapter")
+        if self.mode == "paper" and isinstance(broker, LiveBrokerAdapter):
+            raise ValueError("paper mode cannot use LiveBrokerAdapter")
         self.broker = broker
 
     @property
@@ -278,6 +282,8 @@ class TradingEngineService:
         if self.mode != "live":
             raise RuntimeError("Only a live-mode service can be armed")
         with self._submission_lock:
+            if isinstance(self.broker, PaperBrokerAdapter):
+                raise RuntimeError("Cannot arm live mode while PaperBrokerAdapter is attached")
             if self.is_halted:
                 raise RuntimeError("Cannot arm while a safety halt is active")
             if not self._reconciliation_ready:
