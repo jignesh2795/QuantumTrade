@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 from decimal import Decimal
 
 from core.contracts.market_snapshot import MarketSnapshot
@@ -157,6 +158,20 @@ class LiveSafetyMonitor:
         self._circuit_breaker_active = False
         self._last_price = None
         self._last_snapshot_id = None
+
+    def restore_price_baseline(
+        self, price: Decimal, snapshot_id: str, timestamp: datetime
+    ) -> None:
+        """Restore the last accepted market price after a process restart."""
+        if not price.is_finite() or price <= 0:
+            raise ValueError("price baseline must be finite and positive")
+        self._validate_utc(timestamp, "price baseline timestamp")
+        try:
+            restored_id = UUID(str(snapshot_id))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("snapshot_id must be a valid UUID") from exc
+        self._last_price = price
+        self._last_snapshot_id = restored_id
 
     def restore_daily_baseline(self, equity: Decimal, utc_date: str) -> None:
         """Restore the persisted daily-start equity without clearing any halt."""
