@@ -97,6 +97,7 @@ class ExchangePosition:
     quantity: Decimal
     average_entry_price: Decimal
     unrealized_pnl: Decimal
+    free_quantity: Decimal | None = None
 
     # ── Position direction helpers ────────────────────────────────────────────
 
