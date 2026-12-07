@@ -191,10 +191,37 @@ def handle_order_submit(ctx: ApiContext, body: Dict[str, Any]):
         raise ApiError(409, "ERR_SERVICE_NOT_RUNNING", str(exc)) from exc
 
     if not ok:
+        reason_text = reason or "REJECTED"
+        gate_code = reason_text.split(":", 1)[0] if reason_text.startswith("ERR_") else "ERR_ORDER_REJECTED"
+        status_by_code = {
+            "ERR_SAFETY_HALTED": 423,
+            "ERR_DAILY_LOSS_LIMIT": 423,
+            "ERR_CIRCUIT_BREAKER": 423,
+            "ERR_LIVE_NOT_ARMED": 403,
+            "ERR_RECONCILIATION_REQUIRED": 409,
+            "ERR_SNAPSHOT_POLICY_MISSING": 503,
+            "ERR_SNAPSHOT_POLICY_INVALID": 503,
+            "ERR_SNAPSHOT_STALE": 422,
+            "ERR_SNAPSHOT_FUTURE": 422,
+            "ERR_SNAPSHOT_INVALID": 422,
+            "ERR_SYMBOL_MISMATCH": 422,
+            "ERR_INTENT_INVALID": 422,
+            "ERR_SELL_NO_INVENTORY": 422,
+            "ERR_SELL_EXCEEDS_POSITION": 422,
+            "ERR_SELL_EXCEEDS_FREE_BASE": 422,
+            "ERR_SPREAD_LIMIT": 422,
+            "ERR_HOURLY_TRADE_LIMIT": 429,
+            "ERR_EQUITY_INVALID": 409,
+        }
+        status = status_by_code.get(gate_code, 422)
+        message = (
+            reason_text.split(":", 1)[1].strip()
+            if gate_code != "ERR_ORDER_REJECTED" and ":" in reason_text
+            else "Order was rejected by the risk engine"
+        )
         raise ApiError(
-            422, "ERR_ORDER_REJECTED",
-            "Order was rejected by the risk engine",
-            details={"reason": reason or "REJECTED"},
+            status, gate_code, message,
+            details={"reason": reason_text},
         )
 
     # ── 8. Build response ─────────────────────────────────────────────────
